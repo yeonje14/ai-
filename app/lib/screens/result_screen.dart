@@ -241,6 +241,9 @@ class SignalCards extends StatelessWidget {
           const SizedBox(height: TSpace.x2),
           Text('확인 상태 · ${axisStatusLabel(result.axes[key])}',
             style: TText.bodyStrong.copyWith(color: p.ink)),
+          if (includeReasons && result.axes[key]?.hasSearchBoundary == true &&
+              result.axes[key]?.reasonCode != 'sync_search_boundary')
+            Text(reasonText('sync_search_boundary')!, style: TText.body.copyWith(color: p.muted)),
           if (includeReasons && reasonText(result.axes[key]?.reasonCode) != null)
             Text(reasonText(result.axes[key]?.reasonCode)!, style: TText.body.copyWith(color: p.muted)),
         ])),

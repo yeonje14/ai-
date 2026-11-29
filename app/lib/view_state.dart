@@ -108,6 +108,7 @@ const _reasonText = <String, String>{
   'segment_too_short': '분석할 발화 구간이 너무 짧습니다.',
   'mouth_unmeasurable': '얼굴이 작거나 가려져서 입 움직임을 잴 수 없었습니다. 그래서 판단을 보류합니다.',
   // 축별 세부 원인
+  'sync_search_boundary': '입과 소리가 맞는 지점을 찾지 못했어요',
   'tracking_failed': '추적에 실패했습니다.',
   'insufficient_motion': '움직임이 부족합니다.',
   'occluded_mouth': '입이 가려져 있습니다.',

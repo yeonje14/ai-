@@ -14,6 +14,8 @@ if __package__ in (None, ""):
 
 from scripts import evidence_range_run as run
 
+from server.axes.alignment.report import VSHIFT
+
 SEED = 20261127
 REPLICATES = 2000
 BOUNDARY = 97.5
@@ -34,7 +36,9 @@ def measurements(result):
             continue
         offsets = [t.get("offset_frames") for t in row.get("tracks") or []]
         if offsets and all(type(x) is int for x in offsets):
-            values[bounds] = median(abs(x) for x in offsets) / 25
+            inside = [abs(x) for x in offsets if abs(x) < VSHIFT]
+            if inside:
+                values[bounds] = median(inside) / 25
     wave = (result.get("axis_raw") or {}).get("waverep") or {}
     frames = wave.get("frames") or []
     wave_values = {}

@@ -150,6 +150,7 @@ class AxisResult {
   const AxisResult({
     required this.status,
     this.reasonCode,
+    this.hasSearchBoundary = false,
     this.completedSegments = 0,
     this.eligibleSegments = 0,
     this.rawScore,
@@ -163,6 +164,7 @@ class AxisResult {
     final segments = (j['segments'] as List? ?? const []).whereType<Map>();
     return AxisResult(
       status: AxisStatus.parse(j['status']),
+      hasSearchBoundary: segments.any((s) => s['reason_code'] == 'sync_search_boundary'),
       completedSegments: segments.where((s) => s['status'] == 'completed').length,
       eligibleSegments: segments.where((s) => s['reason_code'] != 'segment_too_short').length,
       reasonCode: _str(j['reason_code']),
@@ -175,6 +177,7 @@ class AxisResult {
   }
 
   final AxisStatus status;
+  final bool hasSearchBoundary;
   final int completedSegments;
   final int eligibleSegments;
   final String? reasonCode;

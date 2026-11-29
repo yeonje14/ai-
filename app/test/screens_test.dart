@@ -57,7 +57,7 @@ void main() {
         'status': 'partial',
         'segments': [
           {'status': 'completed'},
-          {'status': 'insufficient_input', 'reason_code': 'no_scene_meets_min_track'},
+          {'status': 'insufficient_input', 'reason_code': 'sync_search_boundary'},
           {'status': 'insufficient_input', 'reason_code': 'segment_too_short'},
         ],
       },
@@ -69,6 +69,9 @@ void main() {
     ]) {
       await pumpScreen(tester, screen);
       expect(find.text('확인 상태 · 일부 구간만 검사됨 (검사 1/2 구간)'), findsOneWidget);
+      if (screen is DetailScreen) {
+        expect(find.text('입과 소리가 맞는 지점을 찾지 못했어요'), findsOneWidget);
+      }
     }
   });
   for (final code in ['media_unreadable', 'gate_error', 'gate_timeout']) {

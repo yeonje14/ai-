@@ -115,3 +115,27 @@ def test_display_median_and_training_contract(kinds, status, median, settings, t
     assert result["lse_c"] == median
     if status == "partial":
         assert fusion_features(raw) is None and not ctx.fusion_inputs
+
+
+@pytest.mark.parametrize("offset,expected", [(-15, "insufficient_input"), (15, "insufficient_input"), (-14, "completed")])
+def test_search_boundary(offset, expected):
+    item = row(SEGS[0], "ok")
+    item["tracks"][0].update(offset_frames=offset, lse_c=0.0)
+    result = parse_result({"schema_version": 1, "segments": [item]}, SEGS[:1])
+    assert result["status"] == expected
+    segment = result["segments"][0]
+    if expected == "completed":
+        assert segment["tracks"] == item["tracks"]
+    else:
+        assert segment["reason_code"] == "sync_search_boundary"
+        assert segment["tracks"] is None
+
+
+def test_shorts_search_boundary_has_zero_successes():
+    segments = [[0, 1], [2, 3], [4, 5], [6, 10], [11.933, 17.2]]
+    rows = [row(s, k) for s, k in zip(segments, ["short", "short", "short", "notrack", "ok"])]
+    rows[3]["reason_code"] = "no_scene_meets_min_track"
+    rows[4]["tracks"][0]["offset_frames"] = -15
+    result = parse_result({"schema_version": 1, "segments": rows}, segments)
+    assert result["status"] == "insufficient_input"
+    assert sum(s["status"] == "completed" for s in result["segments"]) == 0
