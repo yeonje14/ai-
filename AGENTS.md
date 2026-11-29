@@ -56,7 +56,7 @@
   - `job_status`: queued, processing, finished, failed, cancelled
   - `analysis_status`: completed, partial, out_of_scope, unsupported, insufficient_quality, analysis_unavailable
   - `verdict_status`: assessed, abstained, not_applicable
-  - `axes.*.status`: completed, insufficient_input, unsupported_input, out_of_distribution, error
+  - `axes.*.status`: completed, partial (SyncNet 검사 대상 구간 중 일부 성공), insufficient_input, unsupported_input, out_of_distribution, error
 - 실패했거나 실행하지 않은 점수는 `null`이다. 진짜로 읽힐 수 있는 `0`을 쓰지 않는다.
 - 검증된 결합 모델이 없으면 `overall_score`는 `null`이다.
 - 한 축이 실패해도 나머지 축은 계속 처리한다.

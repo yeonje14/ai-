@@ -7,7 +7,7 @@ from server.gate.types import GateResult, Segment
 from tests.test_gate_worker import MEDIA, run_job
 from tests.test_syncnet_adapter import fake_config
 
-@pytest.mark.parametrize('mode,status,reason', [('ok','completed',None),('partial','insufficient_input','tracking_failed'),('empty','insufficient_input','tracking_failed'),('error','error','inference_error')])
+@pytest.mark.parametrize('mode,status,reason', [('ok','completed',None),('partial','partial',None),('empty','insufficient_input','tracking_failed'),('error','partial',None)])
 def test_worker_real_fake_process_metrics(queue, registry, settings, monkeypatch, tmp_path, mode,status,reason):
     body = ""
     if mode == 'partial': body = "out['segments'][1].update(status='insufficient_input', tracks=None);"
@@ -25,13 +25,17 @@ def test_worker_real_fake_process_metrics(queue, registry, settings, monkeypatch
     _,job=run_job(queue,registry,settings)
     out=job.result['axes']['alignment']
     assert (out['status'],out['reason_code'])==(status,reason)
-    assert out['lse_c'] is None and out['lse_d'] is None and not out['included_in_fusion']
+    assert (out['lse_c'], out['lse_d']) == ((None, None) if mode == 'empty' else (2.5, 6.5))
+    assert not out['included_in_fusion']
     assert job.result['axes']['signal']['raw_metrics']['frame_logit']['frames']==2
     assert received
     if mode in ('ok','partial','error'):
         assert received[0]['segments'][0]['tracks'][0]=={'track_index':0,'lse_c':2.5,'lse_d':6.5,'offset_frames':-2}
-    assert any(e['template_id']=='SYNCNET_UNAGGREGATED' for e in job.result['explanations']) == (mode=='ok')
-    assert 'segments' not in out
+    assert any(e['template_id']=='SYNCNET_MEASURED' for e in job.result['explanations']) == (mode=='ok')
+    assert len(out['segments']) == 2
+    if status == 'partial':
+        assert job.result['analysis_status'] == 'partial'
+        assert any(e['message'] == '일부 구간만 검사됨 (검사 1/2 구간)' for e in job.result['explanations'])
 
 
 def test_manual_gate_bypass_never_runs_syncnet(queue,registry,settings,monkeypatch):

@@ -43,6 +43,7 @@ class VerdictLabel(str, Enum):
 
 
 class AxisStatus(str, Enum):
+    partial = "partial"
     completed = "completed"
     insufficient_input = "insufficient_input"
     unsupported_input = "unsupported_input"
@@ -146,6 +147,19 @@ class PhysicsAxis(BaseModel):
     model_version: Optional[str] = None
 
 
+class AlignmentTrack(BaseModel):
+    track_index: int
+    offset_frames: int
+    lse_c: float
+    lse_d: float
+
+
+class AlignmentSegment(Segment):
+    status: AxisStatus
+    reason_code: Optional[str] = None
+    tracks: Optional[list[AlignmentTrack]] = None
+
+
 class AlignmentAxis(BaseModel):
     """SyncNet은 진위 분류기가 아니라 동기화 보조 지표다."""
 
@@ -153,6 +167,7 @@ class AlignmentAxis(BaseModel):
     reason_code: Optional[str] = None
     lse_c: Optional[float] = None
     lse_d: Optional[float] = None
+    segments: list[AlignmentSegment] = []
     included_in_fusion: bool = False
     model_version: Optional[str] = None
 

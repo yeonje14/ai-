@@ -108,6 +108,7 @@ const _reasonText = <String, String>{
   'segment_too_short': '분석할 발화 구간이 너무 짧습니다.',
   'mouth_unmeasurable': '얼굴이 작거나 가려져서 입 움직임을 잴 수 없었습니다. 그래서 판단을 보류합니다.',
   // 축별 세부 원인
+  'sync_search_boundary': '입과 소리가 맞는 지점을 찾지 못했어요',
   'tracking_failed': '추적에 실패했습니다.',
   'insufficient_motion': '움직임이 부족합니다.',
   'occluded_mouth': '입이 가려져 있습니다.',
@@ -122,12 +123,14 @@ const _reasonText = <String, String>{
 /// 원인 코드의 설명. 모르는 코드는 꾸며 내지 않고 null을 돌려준다.
 String? reasonText(String? code) => _reasonText[code];
 
-const axisStatusText = <String, String>{
-  'completed': '측정됨',
-  'insufficient_input': '입력 부족',
-  'unsupported_input': '지원하지 않는 입력',
-  'out_of_distribution': '검증 범위 밖',
-  'error': '오류',
+String axisStatusLabel(AxisResult? axis) => switch (axis?.status) {
+  AxisStatus.completed => '측정됨',
+  AxisStatus.partial => '일부 구간만 검사됨 (검사 ${axis!.completedSegments}/${axis.eligibleSegments} 구간)',
+  AxisStatus.insufficientInput => '입력 부족',
+  AxisStatus.unsupportedInput => '지원하지 않는 입력',
+  AxisStatus.outOfDistribution => '검증 범위 밖',
+  AxisStatus.error => '오류',
+  _ => '결과 없음',
 };
 
 const analysisStatusText = <AnalysisStatus, String>{

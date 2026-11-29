@@ -131,6 +131,10 @@ def apply_window(result, window: Window | None) -> None:
     def original(t):
         return round(min(window.end_sec, window.start_sec + max(0, t)), 3)
 
+    for segment in result.get("axes", {}).get("alignment", {}).get("segments", []):
+        segment["start_sec"] = original(segment["start_sec"])
+        segment["end_sec"] = original(segment["end_sec"])
+
     segments = coverage["analyzed_segments"]
     shifted = [(original(s["start_sec"]), original(s["end_sec"])) for s in segments]
     coverage["analyzed_segments"] = [{"start_sec": a, "end_sec": b} for a, b in shifted if a < b]

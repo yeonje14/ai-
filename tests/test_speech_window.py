@@ -22,7 +22,10 @@ def test_result_uses_original_timeline_and_only_counts_analyzed_signal():
                            'eligible_duration_sec': 20, 'eligible_coverage': 0.5, 'full_video_coverage': 0.1667},
               'explanations': [{'template_id': 'GATE_ELIGIBLE_SEGMENT', 'message': 'Gate 적합 구간: 2~12초.'},
                                {'template_id': 'GATE_EXCLUDED_SEGMENT', 'message': 'Gate 제외 구간: 55~60초.'}]}
+    segment = {"start_sec": 2, "end_sec": 12}
+    result["axes"] = {"alignment": {"segments": [segment]}}
     apply_window(result, Window(200, 60, 120))
+    assert segment == {"start_sec": 62, "end_sec": 72}
     assert result['coverage'] == {'video_duration_sec': 200, 'analyzed_duration_sec': 10, 'eligible_duration_sec': 20,
                                   'eligible_coverage': 0.5, 'full_video_coverage': 0.05,
                                   'analyzed_segments': [{'start_sec': 62, 'end_sec': 72}]}

@@ -8,6 +8,18 @@ AnalysisResult r(Map<String, dynamic> j) =>
     AnalysisResult.fromJson({'analysis_id': 'a', 'youtube_video_id': 'v', 'job_status': 'finished', ...j});
 
 void main() {
+  test('부분 성공 상태에는 짧은 구간을 제외한 검사 수를 표시한다', () {
+    final axis = AxisResult.fromJson({
+      'status': 'partial',
+      'segments': [
+        {'status': 'completed'},
+        {'status': 'insufficient_input', 'reason_code': 'no_scene_meets_min_track'},
+        {'status': 'insufficient_input', 'reason_code': 'segment_too_short'},
+      ],
+    });
+    expect(axis.status, AxisStatus.partial);
+    expect(axisStatusLabel(axis), '일부 구간만 검사됨 (검사 1/2 구간)');
+  });
   test('다운로드 보류 원인을 어르신이 읽을 수 있는 문구로 매핑한다', () {
     for (final code in [
       'download_blocked', 'video_removed', 'video_private', 'age_restricted',

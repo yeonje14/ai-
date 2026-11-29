@@ -19,7 +19,7 @@ STAGES = "validating access_check preprocessing waverep motionphys syncnet fusio
 REASONS = set("""insufficient_evidence unvalidated_condition no_valid_fusion_model assessed
     speaker_unconfirmed media_unreadable audio_missing no_speech_detected no_mouth_movement
     no_face_detected low_resolution face_too_small too_blurry segment_too_short mouth_unmeasurable
-    gate_error gate_timeout gate_bypassed tracking_failed insufficient_motion occluded_mouth
+    gate_error gate_timeout gate_bypassed sync_search_boundary tracking_failed insufficient_motion occluded_mouth
     inference_error model_unavailable timeout no_segments insufficient_frames insufficient_input
     insufficient_tracks insufficient_trajectories unsupported_input out_of_distribution
     no_valid_tracks no_valid_segments no_classifier untrained_classifier""".split())
@@ -81,9 +81,20 @@ def public_result(raw):
     result["axes"] = {}
     for key, axis in raw["axes"].items():
         choice(key, ("signal", "physics", "alignment"))
+        statuses = "completed insufficient_input unsupported_input out_of_distribution error".split()
+        if key == "alignment":
+            statuses.append("partial")
         result["axes"][key] = {
-            "status": choice(axis["status"], "completed insufficient_input unsupported_input out_of_distribution error".split()),
+            "status": choice(axis["status"], statuses),
             "reason_code": choice(axis["reason_code"], REASONS | {None})}
+        if key == "alignment" and (axis["status"] == "partial" or any(
+                seg.get("reason_code") == "sync_search_boundary" for seg in axis.get("segments") or [])):
+            # 재생 화면이 검사 수를 계산할 수 있도록 구간 상태·사유만 허용한다.
+            result["axes"][key]["segments"] = [
+                {"status": choice(seg["status"], ("completed", "insufficient_input", "unsupported_input", "error")),
+                 "reason_code": choice(seg["reason_code"], REASONS | {"no_scene_meets_min_track", None})}
+                for seg in axis["segments"]
+            ]
     result["explanations"] = []
     for entry in raw["explanations"]:
         template = entry["template_id"]

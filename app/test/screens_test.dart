@@ -50,6 +50,30 @@ Future<void> scrollToEnd(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('SyncNet 부분 검사 수를 결과 요약과 상세에 표시한다', (tester) async {
+    final json = mockResultJson(MockScenario.abstained, 'partial-syncnet');
+    json['axes'] = {
+      'alignment': {
+        'status': 'partial',
+        'segments': [
+          {'status': 'completed'},
+          {'status': 'insufficient_input', 'reason_code': 'sync_search_boundary'},
+          {'status': 'insufficient_input', 'reason_code': 'segment_too_short'},
+        ],
+      },
+    };
+    final res = AnalysisResult.fromJson(json);
+    for (final screen in [
+      ResultScreen(kind: ScreenKind.abstained, result: res, onShowDetail: noop, onRestart: noop),
+      DetailScreen(result: res, onBack: noop),
+    ]) {
+      await pumpScreen(tester, screen);
+      expect(find.text('확인 상태 · 일부 구간만 검사됨 (검사 1/2 구간)'), findsOneWidget);
+      if (screen is DetailScreen) {
+        expect(find.text('입과 소리가 맞는 지점을 찾지 못했어요'), findsOneWidget);
+      }
+    }
+  });
   for (final code in ['media_unreadable', 'gate_error', 'gate_timeout']) {
     testWidgets('$code는 접근 불가가 아닌 분석하지 못함으로 안내한다', (tester) async {
       final json = mockResultJson(MockScenario.unavailable, 'gate-failed');

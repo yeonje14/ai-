@@ -11,7 +11,14 @@ def test_public_recording_filters_private_fields_and_rejects_unexpected_content(
                   reason_code=None, abstention_reason="no_valid_fusion_model", coverage=None,
                   axes={}, explanations=[dict(template_id="ANY", reason_code="secret", message="private")],
                   media_provenance="registered_authorized_source", gate_bypassed=False)
+    result["axes"]["alignment"] = {
+        "status": "partial", "reason_code": None, "segments": [
+            {"status": "completed", "reason_code": None, "tracks": ["private"]},
+            {"status": "insufficient_input", "reason_code": "no_scene_meets_min_track"},
+        ],
+    }
     body = demo.public_result(result)
+    assert body["axes"]["alignment"]["segments"][0] == {"status": "completed", "reason_code": None}
     assert body["analysis_id"] == "recorded-1" and body["youtube_video_id"] == "recorded"
     assert body["explanations"] == []
     data = demo.recording("a", [{"after_sec": 0, "body": {"job_status": "finished", "stage": None,

@@ -145,3 +145,12 @@ def test_wave_summary_uses_decoded_index_and_clip_origin(monkeypatch, tmp_path):
     assert summary["frames"] == [dict(index=2, clip_pts_sec=0.21, logit=-1.25)]
     monkeypatch.setattr(pair, "_frame_pts", lambda src, n: [])
     assert "clip_pts_sec" not in pair._summ_waverep(raw, tmp_path / "synthetic")["frames"][0]
+
+
+def test_legacy_search_boundary_tracks_are_missing():
+    segments = [dict(start_sec=i, end_sec=i+1, status="completed",
+                     tracks=[dict(offset_frames=x) for x in offsets])
+                for i, offsets in enumerate([[-15, 15], [15, -14]])]
+    result = {"gate": {"eligible_segments": segments},
+              "axis_raw": {"syncnet": {"segments": segments, "offset_fps": 25}}}
+    assert stats.measurements(result)["syncnet"] == {(1, 2): 14 / 25}

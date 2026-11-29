@@ -130,11 +130,29 @@ class Coverage {
   final List<(double, double)> segments;
 }
 
+enum AxisStatus {
+  completed('completed'),
+  partial('partial'),
+  insufficientInput('insufficient_input'),
+  unsupportedInput('unsupported_input'),
+  outOfDistribution('out_of_distribution'),
+  error('error'),
+  unknown('');
+
+  const AxisStatus(this.wire);
+  final String wire;
+  static AxisStatus parse(Object? value) =>
+      values.firstWhere((s) => s.wire == value, orElse: () => unknown);
+}
+
 /// 축 하나의 결과. 점수가 없으면 null이다.
 class AxisResult {
   const AxisResult({
     required this.status,
     this.reasonCode,
+    this.hasSearchBoundary = false,
+    this.completedSegments = 0,
+    this.eligibleSegments = 0,
     this.rawScore,
     this.lseC,
     this.lseD,
@@ -142,17 +160,26 @@ class AxisResult {
     this.modelVersion,
   });
 
-  factory AxisResult.fromJson(Map<String, dynamic> j) => AxisResult(
-        status: _str(j['status']) ?? '',
-        reasonCode: _str(j['reason_code']),
-        rawScore: _num(j['raw_score']),
-        lseC: _num(j['lse_c']),
-        lseD: _num(j['lse_d']),
-        includedInFusion: j['included_in_fusion'] is bool ? j['included_in_fusion'] as bool : null,
-        modelVersion: _str(j['model_version']),
-      );
+  factory AxisResult.fromJson(Map<String, dynamic> j) {
+    final segments = (j['segments'] as List? ?? const []).whereType<Map>();
+    return AxisResult(
+      status: AxisStatus.parse(j['status']),
+      hasSearchBoundary: segments.any((s) => s['reason_code'] == 'sync_search_boundary'),
+      completedSegments: segments.where((s) => s['status'] == 'completed').length,
+      eligibleSegments: segments.where((s) => s['reason_code'] != 'segment_too_short').length,
+      reasonCode: _str(j['reason_code']),
+      rawScore: _num(j['raw_score']),
+      lseC: _num(j['lse_c']),
+      lseD: _num(j['lse_d']),
+      includedInFusion: j['included_in_fusion'] is bool ? j['included_in_fusion'] as bool : null,
+      modelVersion: _str(j['model_version']),
+    );
+  }
 
-  final String status;
+  final AxisStatus status;
+  final bool hasSearchBoundary;
+  final int completedSegments;
+  final int eligibleSegments;
   final String? reasonCode;
   final double? rawScore;
   final double? lseC;
