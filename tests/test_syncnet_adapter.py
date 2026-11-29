@@ -90,7 +90,7 @@ def test_failed_segment_cannot_smuggle_scores_and_other_segment_is_preserved(tmp
     work, video = job
     body = "out['segments'][0].update(status='error', reason_code='inference_error'); Path(a.output).write_text(json.dumps(out))"
     out = adapter().run_syncnet(video, [(0, 3), (5, 8)], work, fake_config(tmp_path, body))
-    assert out['status'] == 'error'
+    assert out['status'] == 'partial'
     assert out['segments'][0]['tracks'] is None
     assert out['segments'][1]['tracks'][0]['lse_c'] == 2.5
     assert_null(out)
@@ -224,9 +224,9 @@ NOTRACK = "out['segments'][{i}].update(status='insufficient_input', reason_code=
     ([SHORT.format(i=1)], 'completed', None),                                   # 짧은 구간만 빠지고 나머지는 모두 트랙
     ([SHORT.format(i=0), SHORT.format(i=2)], 'completed', None),
     ([SHORT.format(i=0), SHORT.format(i=1), SHORT.format(i=2)], 'insufficient_input', 'segment_too_short'),
-    ([SHORT.format(i=0), NOTRACK.format(i=1)], 'insufficient_input', 'tracking_failed'),  # 남은 구간에 트랙 없음
-    ([SHORT.format(i=0), "out['segments'][1].update(status='error', tracks=None);"], 'error', 'inference_error'),
-    ([NOTRACK.format(i=2)], 'insufficient_input', 'tracking_failed'),
+    ([SHORT.format(i=0), NOTRACK.format(i=1)], 'partial', None),  # 남은 구간에 트랙 없음
+    ([SHORT.format(i=0), "out['segments'][1].update(status='error', tracks=None);"], 'partial', None),
+    ([NOTRACK.format(i=2)], 'partial', None),
 ])
 def test_short_segments_are_excluded_from_axis_status(tmp_path, job, edits, status, reason):
     work, video = job

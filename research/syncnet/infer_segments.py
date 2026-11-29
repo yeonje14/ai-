@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
-from server.axes.alignment.report import (SEGMENT_TOO_SHORT, metrics_null, segment_failure, validate_segments,
+from server.axes.alignment.report import (NO_LONG_SCENE, SEGMENT_TOO_SHORT, metrics_null, segment_failure, validate_segments,
                                          validate_tracks)
 # Gate VAD·압축 에뮬레이터와 같은 오디오 트랙 규칙(표준 라이브러리만, docs/DESIGN.md §15.3 2026-11-19)
 from server.gate.audio_track import select_audio_stream
@@ -80,9 +80,12 @@ class ShortSegmentGuard:
         self.cache_dir: Path | None = None
         self.frames: int | None = None
         self.skipped = 0
+        self.observes_tracking = False
 
     def start(self, cache_dir: Path) -> None:
         self.cache_dir, self.frames = cache_dir, None
+        self.detected_face = False
+        self.tracked_scene = False
 
     def short(self) -> bool:
         """이번 구간의 프레임 수를 셌고 min_track보다 적었는지. 세지 못했으면 False."""
@@ -97,7 +100,9 @@ class ShortSegmentGuard:
         if self.frames < self.min_track:
             self.skipped += 1
             return []
-        return self.detect(image, *args, **kwargs)
+        boxes = self.detect(image, *args, **kwargs)
+        self.detected_face |= len(boxes) > 0
+        return boxes
 
 
 def install_guard(pipeline) -> ShortSegmentGuard | None:
@@ -107,6 +112,16 @@ def install_guard(pipeline) -> ShortSegmentGuard | None:
         return None
     guard = ShortSegmentGuard(detector.detect_faces, min_track)
     detector.detect_faces = guard
+    track = getattr(pipeline, '_track', None)
+    if callable(track):
+        # upstream은 min_track 이상 장면에서만 _track을 호출한다.
+        guard.observes_tracking = True
+
+        def observe_scene(detections):
+            guard.tracked_scene = True
+            return track(detections)
+
+        pipeline._track = observe_scene
     return guard
 
 
@@ -170,7 +185,10 @@ def infer_segments(request: dict, work: Path, pipeline) -> dict:
                     row = {'start_sec': start, 'end_sec': end, 'status': 'completed',
                            'reason_code': None, **metrics_null(), 'tracks': tracks}
                 else:
-                    row = segment_failure(start, end, 'insufficient_input', 'tracking_failed')
+                    reason = 'tracking_failed'
+                    if guard and guard.observes_tracking and guard.detected_face and not guard.tracked_scene:
+                        reason = NO_LONG_SCENE
+                    row = segment_failure(start, end, 'insufficient_input', reason)
         except Exception:
             # 한 구간 실패로 나머지 구간을 막지 않고 예외의 미디어 정보는 내보내지 않는다.
             row = segment_failure(start, end, 'error', 'inference_error')

@@ -1,8 +1,8 @@
-"""Gate 적합 구간의 SyncNet 실행. 대표값 집계와 진위 판정은 하지 않는다."""
+"""Gate 적합 구간의 SyncNet 실행. 성공 트랙의 표시용 중앙값과 전체 성공 시의 결합 입력을 만든다."""
 from server.axes import AxisContext
 from server.axes.device import clean_device
 from . import syncnet
-from .report import MODEL_VERSION, SEGMENT_TOO_SHORT, excluded_short, fusion_features
+from .report import MODEL_VERSION, SEGMENT_TOO_SHORT, excluded_short, fusion_features, track_medians
 
 
 def stage_timeout(ctx: AxisContext) -> float:
@@ -44,7 +44,19 @@ def run(ctx: AxisContext) -> dict:
                              on_tick=ctx.heartbeat, tick_sec=ctx.settings.heartbeat_interval_seconds)
     ctx.device_used = clean_device(raw.get('device_used'))
     result.update(status=raw['status'], reason_code=raw['reason_code'])
+    rows = raw.get('segments') or []
+    result['segments'] = rows
+    if raw['status'] in ('completed', 'partial'):
+        metrics = track_medians(raw)
+        if metrics:
+            result.update(lse_c=metrics['lse_c_median'], lse_d=metrics['lse_d_median'])
     short = excluded_short(raw)
+    if raw['status'] == 'partial':
+        succeeded = sum(row['status'] == 'completed' for row in rows)
+        ctx.explanations.append({
+            'template_id': 'SYNCNET_PARTIAL', 'reason_code': 'partial_segments',
+            'message': f'일부 구간만 검사됨 (검사 {succeeded}/{len(rows) - len(short)} 구간)',
+        })
     if short:
         seconds = sum(row['end_sec'] - row['start_sec'] for row in short)
         none_left = raw['reason_code'] == SEGMENT_TOO_SHORT

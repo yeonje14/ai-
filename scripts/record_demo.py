@@ -81,9 +81,19 @@ def public_result(raw):
     result["axes"] = {}
     for key, axis in raw["axes"].items():
         choice(key, ("signal", "physics", "alignment"))
+        statuses = "completed insufficient_input unsupported_input out_of_distribution error".split()
+        if key == "alignment":
+            statuses.append("partial")
         result["axes"][key] = {
-            "status": choice(axis["status"], "completed insufficient_input unsupported_input out_of_distribution error".split()),
+            "status": choice(axis["status"], statuses),
             "reason_code": choice(axis["reason_code"], REASONS | {None})}
+        if axis["status"] == "partial":
+            # 재생 화면이 검사 수를 계산할 수 있도록 구간 상태·사유만 허용한다.
+            result["axes"][key]["segments"] = [
+                {"status": choice(seg["status"], ("completed", "insufficient_input", "unsupported_input", "error")),
+                 "reason_code": choice(seg["reason_code"], REASONS | {"no_scene_meets_min_track", None})}
+                for seg in axis["segments"]
+            ]
     result["explanations"] = []
     for entry in raw["explanations"]:
         template = entry["template_id"]

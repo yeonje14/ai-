@@ -343,3 +343,31 @@ def test_main_passes_requested_device_and_records_device_used(runner_request, mo
     req['device'] = 'cuda'
     (work / 'request.json').write_text(json.dumps(req))
     assert mod.main(['--request', str(work / 'request.json'), '--output', str(work / 'result2.json')]) == 1
+
+
+@pytest.mark.parametrize("faces,eligible_scene,reason", [
+    (True, False, "no_scene_meets_min_track"),
+    (False, False, "tracking_failed"),
+    (True, True, "tracking_failed"),
+])
+def test_track_failure_diagnostic(tmp_path, monkeypatch, faces, eligible_scene, reason):
+    mod = runner()
+
+    class Pipeline(FakeUpstream):
+        def _track(self, detections):
+            return []
+
+        def inference(self, clip, cache_dir=None):
+            boxes = self.s3fd.detect_faces(object())
+            if eligible_scene:
+                self._track(boxes)
+            return ([], [], [], 0.0, 0.0, '', False)
+
+    monkeypatch.setattr(mod, "cut_segment", lambda *args: None)
+    monkeypatch.setattr(mod, "audio_index_of", lambda video: 1)
+    pipeline = Pipeline([], faces=faces)
+    # Use a real guard with a known decoded frame count.
+    original_guard = mod.ShortSegmentGuard
+    monkeypatch.setattr(mod, "ShortSegmentGuard", lambda detect, minimum: original_guard(detect, minimum, lambda _: 55))
+    result = mod.infer_segments({"video": "v", "segments": [[0, 2.2]]}, tmp_path, pipeline)
+    assert result["segments"][0]["reason_code"] == reason

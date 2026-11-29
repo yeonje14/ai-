@@ -10,7 +10,8 @@ MODEL_VERSION = 'syncnet-python-0.2.3-ab819ba'
 SEGMENT_TOO_SHORT = 'segment_too_short'
 # 구간 결과 → 축 상태 규칙(aggregate_status)과 결합 값(fusion_features)의 판. 둘 중 하나라도 바꾸면 올린다.
 # 학습 특징 버전·캐시 키에 들어가 옛 규칙의 특징과 묶음을 쓰지 않게 한다(감사 A14, docs/DESIGN.md §15.3 2026-11-17)
-STATUS_RULE = 'short-segments-excluded-2026-11-17'
+STATUS_RULE = 'partial-segments-2026-11-29'
+NO_LONG_SCENE = 'no_scene_meets_min_track'
 OFFSET_FPS = 25  # 고정 upstream PipelineConfig.frame_rate
 
 
@@ -84,8 +85,8 @@ def parse_result(raw: Any, segments: list[list[float]]) -> dict:
             # 실패 응답의 원시 값·임의 오류 메시지는 전파하지 않는다. 짧은 구간 표시만 그대로 받는다.
             reason = {'error': 'inference_error', 'insufficient_input': 'tracking_failed',
                       'unsupported_input': 'speaker_unconfirmed'}[status]
-            if status == 'insufficient_input' and row.get('reason_code') == SEGMENT_TOO_SHORT:
-                reason = SEGMENT_TOO_SHORT
+            if status == 'insufficient_input' and row.get('reason_code') in (SEGMENT_TOO_SHORT, NO_LONG_SCENE):
+                reason = row['reason_code']
             clean.append(segment_failure(start, end, status, reason))
         else:
             raise ValueError('unknown status')
@@ -100,15 +101,18 @@ def aggregate_status(rows: list[dict]) -> tuple[str, str | None]:
 
     min_track 미만이라 제외한 구간(segment_too_short)은 판단에서 뺀다. 남은 구간이 없으면
     insufficient_input/segment_too_short다. 남은 구간이 하나 이상이고 모두 completed여야 completed다.
-    부분 성공을 전체 성공으로 표시하지 않고 성공 구간의 지표는 보존한다. 오류가 있으면 error가 우선한다.
+    부분 성공을 전체 성공으로 표시하지 않고 성공 구간의 지표는 보존한다. 성공이 없는 경우에는 실행 오류를 우선한다.
     """
     rest = [row for row in rows if row['reason_code'] != SEGMENT_TOO_SHORT]
     if not rest:
         return 'insufficient_input', SEGMENT_TOO_SHORT
+    successes = sum(row['status'] == 'completed' for row in rest)
+    if 0 < successes < len(rest):
+        return 'partial', None
     status = next((s for s in ('error', 'unsupported_input', 'insufficient_input')
                    if any(row['status'] == s for row in rest)), 'completed')
     reason = next((row['reason_code'] for row in rest if row['status'] == status), None)
-    return status, reason
+    return status, 'tracking_failed' if reason == NO_LONG_SCENE else reason
 
 
 def excluded_short(result: dict) -> list[dict]:
@@ -124,6 +128,10 @@ def fusion_features(result: dict) -> dict[str, float] | None:
     """
     if result.get('status') != 'completed':
         return None
+    return track_medians(result)
+
+
+def track_medians(result: dict) -> dict[str, float] | None:
     tracks = [t for row in result.get('segments') or [] if row.get('tracks') for t in row['tracks']]
     if not tracks:
         return None

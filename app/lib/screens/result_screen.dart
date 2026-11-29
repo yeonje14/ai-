@@ -239,7 +239,7 @@ class SignalCards extends StatelessWidget {
           Semantics(header: true, child: Text(title, style: TText.h3.copyWith(color: p.ink))),
           Text(description, style: TText.body.copyWith(color: p.muted)),
           const SizedBox(height: TSpace.x2),
-          Text('확인 상태 · ${axisStatusText[result.axes[key]?.status] ?? "결과 없음"}',
+          Text('확인 상태 · ${axisStatusLabel(result.axes[key])}',
             style: TText.bodyStrong.copyWith(color: p.ink)),
           if (includeReasons && reasonText(result.axes[key]?.reasonCode) != null)
             Text(reasonText(result.axes[key]?.reasonCode)!, style: TText.body.copyWith(color: p.muted)),

@@ -445,7 +445,7 @@ Flutter — REST Polling으로 상태/결과 표시
 }
 ```
 
-**SyncNet 정합 결과 보완 (2026-11-15):** 모든 Gate 적합 구간에서 각각 유효 트랙 지표가 하나 이상 계산됐을 때만 `alignment.status=completed`다. 대표값 집계는 보류하여 API의 `lse_c`·`lse_d`는 `null`, `included_in_fusion=false`를 유지한다. 기존 `explanations`로 트랙별 계산 완료와 대표값 집계 보류를 설명한다. 트랙별 지표는 내부 계산 결과이며 API 필드를 추가하지 않는다. 진위 판정이나 발화자 동일인 확인을 의미하지 않는다.
+SyncNet은 50프레임 미만 구간을 제외한다. 검사 대상 구간 모두 성공하면 `completed`, 일부만 성공하면 `partial`이다. 두 상태에서 성공 트랙들의 LSE-C와 LSE-D를 각각 중앙값으로 제공한다. 구간별 원본 시각·상태·사유·성공 트랙 지표는 `axes.alignment.segments`에 기록한다. 학습·결합 입력에는 전체 성공이 필요하다.
 
 **판정 라벨 `verdict_label`** (2026-11-14 추가, 결정 8): `suspicious_signals`(의심 신호 발견), `low_suspicion`(의심 신호 낮음), `null`. 결과 요약 화면이 숫자 점수 없이 둘을 구분하기 위한 필드입니다. 서버가 고정된 임계값으로 정하며 클라이언트는 `overall_score`로 라벨을 만들지 않습니다. `verdict_status=assessed`일 때만 값이 있고 그 밖에는 `null`입니다. **검증된 결합 모델이 없으면 항상 `null`**이며(지금의 서버가 그렇습니다), 클라이언트는 `assessed`인데 라벨이 없으면 판단 보류로 표시합니다. `low_suspicion`은 진짜 영상임을 뜻하지 않습니다.
 
@@ -482,7 +482,7 @@ Flutter — REST Polling으로 상태/결과 표시
 | 작업 | `job_status` | `queued`, `processing`, `finished`, `failed`, `cancelled` |
 | 분석 | `analysis_status` | `completed`, `partial`, `out_of_scope`, `unsupported`, `insufficient_quality`, `analysis_unavailable` |
 | 판정 | `verdict_status` | `assessed`, `abstained`, `not_applicable` |
-| 축별 | `axes.*.status` | `completed`, `insufficient_input`, `unsupported_input`, `out_of_distribution`, `error` |
+| 축별 | `axes.*.status` | `completed`, `partial` (SyncNet), `insufficient_input`, `unsupported_input`, `out_of_distribution`, `error` |
 
 연구용 다운로드의 원인과 상태 대응은 다음과 같다. 연구용 다운로드는 전체 길이 30분을 상한으로 둔다.
 
@@ -508,7 +508,7 @@ Flutter — REST Polling으로 상태/결과 표시
 - OOD 검출을 보장하지 않음. 해상도·얼굴 크기·프레임레이트·길이·압축 등 **검증된 운영 범위**를 기록하고 조건 밖은 경고/보류 처리.
 - 타임라인은 먼저 **분석된 구간/제외된 구간**을 표시. 조작 위치 표시는 **구간 단위 탐지·위치 정확도 평가를 통과한 경우에만** 추가.
 
-SyncNet은 upstream `min_track`(50프레임) 미만 구간을 제외하고 판단하며, 남은 구간이 없으면 `insufficient_input` / `segment_too_short`다(2026-11-17, §15.3). 남은 구간의 유효 트랙 없음은 `insufficient_input` / `tracking_failed`, 구간 실행 오류나 잘못된 결과는 `error` / `inference_error`다. 오류가 섞이면 `error`를 우선한다. 구간 없음은 `insufficient_input` / `no_segments`, Gate 우회는 `insufficient_input` / `speaker_unconfirmed`이며 실행하지 않는다. 타임아웃은 `error` / `timeout`, 실행 환경 부재는 `error` / `model_unavailable`이다. 모든 구간 성공 시 대표값 미집계로 `completed`와 null 지표를 함께 반환할 수 있다. 정합 실패도 다른 축 결과를 지우지 않는다.
+SyncNet은 50프레임 미만 구간을 제외한다. 검사 대상 구간 모두 성공하면 `completed`, 일부만 성공하면 `partial`이다. 두 상태에서 성공 트랙들의 LSE-C와 LSE-D를 각각 중앙값으로 제공한다. 구간별 원본 시각·상태·사유·성공 트랙 지표는 `axes.alignment.segments`에 기록한다. 학습·결합 입력에는 전체 성공이 필요하다. 대상이 없으면 `segment_too_short`, 모두 추적에 실패하면 `tracking_failed`다. 성공이 없고 실행 오류가 있으면 오류가 우선한다. 실행 전 오류와 취소·시간 제한 정책은 기존 기준을 따른다.
 
 ## 11. 결과 설명과 사용자 신뢰
 
@@ -716,6 +716,12 @@ TRINITY/
 | Mac RAM·긴 추론·보안 | Medium/High | 한 번에 1건, 단일 Worker, timeout/인증/삭제 |
 
 ### 15.3 설계 결정 1~12 요약
+
+**결정 2·8 개정 (2026-11-29, 사용자 승인)**
+
+SyncNet은 50프레임 미만 구간을 제외한다. 검사 대상 구간 모두 성공하면 `completed`, 일부만 성공하면 `partial`이다. 두 상태에서 성공 트랙들의 LSE-C와 LSE-D를 각각 중앙값으로 제공한다. 구간별 원본 시각·상태·사유·성공 트랙 지표는 `axes.alignment.segments`에 기록한다. 학습·결합 입력에는 전체 성공이 필요하다. 11월 15일·17일의 상태 집계 및 API 대표값 공개 결정을 갱신한다. 화면의 “일부 구간만 검사됨 (검사 n/m 구간)”에서 n은 성공 구간 수, m은 짧은 구간을 제외한 대상 수다. 구간에서 얼굴을 검출했지만 50프레임 이상 장면이 하나도 없으면 `no_scene_meets_min_track`을 기록한다. 최소 길이와 추적 조건은 유지한다. 성공 구간이 없으면 두 지표는 null이다.
+
+기존 전체 분석 규칙은 세 축이 모두 완료되고 Gate가 실행됐을 때만 `analysis_status=completed`다. 따라서 한 축이라도 `partial`이면 `analysis_status=partial`이다. `verdict_status`는 별도로 결정한다. 부분 성공 지표는 화면용이며 `included_in_fusion=false`다. 구버전 결과에는 구간 목록이 없을 수 있다.
 
 **결정 · 2026-11-27 · v2 다운로드 수용 단위**. 최초 다운로드 후 Gate·축 측정 전에 사용자 승인. 각 세션에서 MP4·WAV·VAD JSON이 있는 사람 모두를 전처리하고 한 명 이상 성공하면 fetch 성공으로 센다. MP4·WAV는 각각 1,000,000바이트 이상이어야 하고 ffprobe에서 각각 영상·오디오 스트림을 확인해야 한다. 최초 reachable 불완전 45세션과 예외 진단용 4세션을 각각 한 번 재처리하고 최초 실패를 보존한다. 최초 성공 세션의 전처리 실패자 중 다운로드 결함이 확인된 사람도 개인별 한 번 재처리한다(이번 집계 0명). 예약·분석 정지 규칙과 API는 기존 결정을 따른다.
 

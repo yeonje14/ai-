@@ -191,8 +191,8 @@ def build_result(
     ]
     if axes.get("alignment", {}).get("status") == "completed":
         explanations.append({
-            "template_id": "SYNCNET_UNAGGREGATED", "reason_code": "unvalidated_condition",
-            "message": "모든 Gate 적합 구간의 트랙별 동기화 지표 계산을 완료했습니다. 대표값 집계는 보류 중이며 진위 판정이나 발화자 동일인 확인을 뜻하지 않습니다.",
+            "template_id": "SYNCNET_MEASURED", "reason_code": "unvalidated_condition",
+            "message": "검사 대상 구간의 트랙별 동기화 지표 계산을 완료했습니다. 이 지표는 입술과 음성의 동기화를 설명합니다.",
         })
     if gate_bypassed:
         explanations.append(

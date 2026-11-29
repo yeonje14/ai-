@@ -32,9 +32,9 @@ SCENARIOS = {
     "all_ok": (["ok", "ok", "ok", "ok"], "completed", None),
     "short_excluded": (["short", "ok", "ok", "short"], "completed", None),
     "all_short": (["short", "short", "short", "short"], "insufficient_input", "segment_too_short"),
-    "short_and_notrack": (["short", "ok", "notrack", "short"], "insufficient_input", "tracking_failed"),
-    "short_and_error": (["short", "ok", "error", "ok"], "error", "inference_error"),
-    "notrack_without_short": (["ok", "ok", "notrack", "ok"], "insufficient_input", "tracking_failed"),
+    "short_and_notrack": (["short", "ok", "notrack", "short"], "partial", None),
+    "short_and_error": (["short", "ok", "error", "ok"], "partial", None),
+    "notrack_without_short": (["ok", "ok", "notrack", "ok"], "partial", None),
 }
 
 
@@ -49,7 +49,8 @@ def test_server_and_training_use_the_same_syncnet_rule(name, tmp_path, monkeypat
                       segments=tuple(tuple(s) for s in SEGS), bundle=SimpleNamespace())
     server = alignment.run(ctx)
     assert (server["status"], server["reason_code"]) == (status, reason)
-    assert server["lse_c"] is None and server["included_in_fusion"] is False  # API 값은 결정 5·8 보완을 따른다
+    assert (server["lse_c"] is not None) == ("ok" in kinds)
+    assert server["included_in_fusion"] is False  # API 값은 결정 5·8 보완을 따른다
 
     rec = Record("synth", "v", "v.mp4", "real", source_recording_id="s")
     training = summarize_video(rec, {"syncnet": {"status": raw["status"], "reason_code": raw["reason_code"],
@@ -71,7 +72,7 @@ def test_server_and_training_use_the_same_syncnet_rule(name, tmp_path, monkeypat
         assert ("남은 구간이 없어" in notes[0]["message"]) == (name == "all_short")
 
 
-def test_short_segments_reach_the_api_only_as_status_and_explanation(queue, registry, settings, monkeypatch):
+def test_short_segments_reach_the_api_with_reasons(queue, registry, settings, monkeypatch):
     from server.gate.types import GateResult, Segment
     from server.jobs import worker
     from server.schemas import AnalysisResult
@@ -84,11 +85,11 @@ def test_short_segments_reach_the_api_only_as_status_and_explanation(queue, regi
     _, job = run_job(queue, registry, settings)
     r = job.result
     AnalysisResult.model_validate(r)
-    assert r["axes"]["alignment"] == {"status": "completed", "reason_code": None, "lse_c": None, "lse_d": None,
-                                      "included_in_fusion": False, "model_version": alignment.MODEL_VERSION}
+    axis = r["axes"]["alignment"]
+    assert axis["status"] == "completed" and axis["lse_c"] == 8.5
+    assert [s["reason_code"] for s in axis["segments"]] == ["segment_too_short", None, None, "segment_too_short"]
     ids = [e["template_id"] for e in r["explanations"]]
-    assert "SYNCNET_SHORT_SEGMENTS_EXCLUDED" in ids and "SYNCNET_UNAGGREGATED" in ids
-    assert "segments" not in r["axes"]["alignment"]  # 구간별 값은 API에 나가지 않는다
+    assert "SYNCNET_SHORT_SEGMENTS_EXCLUDED" in ids and "SYNCNET_MEASURED" in ids
 
 
 def test_default_device_is_mps_in_settings_and_feature_version(settings):
@@ -96,3 +97,21 @@ def test_default_device_is_mps_in_settings_and_feature_version(settings):
     from training.features.extract import default_settings, feature_version
     assert Settings().syncnet_device == "mps" and syncnet.SyncNetConfig().device == "mps"
     assert feature_version(default_settings())["syncnet"]["device"] == "mps"
+
+@pytest.mark.parametrize("kinds,status,median", [
+    (["ok", "notrack", "short", "short"], "partial", 4.0),
+    (["notrack"] * 4, "insufficient_input", None),
+    (["ok"] * 4, "completed", 8.5),
+])
+def test_display_median_and_training_contract(kinds, status, median, settings, tmp_path, monkeypatch):
+    from server.axes.alignment.report import fusion_features
+    rows = [row(seg, kind) for seg, kind in zip(SEGS, kinds)]
+    raw = parse_result({"schema_version": 1, "segments": rows}, SEGS)
+    monkeypatch.setattr(syncnet, "run_syncnet", lambda *args, **kwargs: raw)
+    ctx = AxisContext(job_dir=tmp_path, settings=settings, media_path=tmp_path / "video",
+                      segments=SEGS, bundle=SimpleNamespace())
+    result = alignment.run(ctx)
+    assert result["status"] == status
+    assert result["lse_c"] == median
+    if status == "partial":
+        assert fusion_features(raw) is None and not ctx.fusion_inputs

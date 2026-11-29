@@ -122,12 +122,14 @@ const _reasonText = <String, String>{
 /// 원인 코드의 설명. 모르는 코드는 꾸며 내지 않고 null을 돌려준다.
 String? reasonText(String? code) => _reasonText[code];
 
-const axisStatusText = <String, String>{
-  'completed': '측정됨',
-  'insufficient_input': '입력 부족',
-  'unsupported_input': '지원하지 않는 입력',
-  'out_of_distribution': '검증 범위 밖',
-  'error': '오류',
+String axisStatusLabel(AxisResult? axis) => switch (axis?.status) {
+  AxisStatus.completed => '측정됨',
+  AxisStatus.partial => '일부 구간만 검사됨 (검사 ${axis!.completedSegments}/${axis.eligibleSegments} 구간)',
+  AxisStatus.insufficientInput => '입력 부족',
+  AxisStatus.unsupportedInput => '지원하지 않는 입력',
+  AxisStatus.outOfDistribution => '검증 범위 밖',
+  AxisStatus.error => '오류',
+  _ => '결과 없음',
 };
 
 const analysisStatusText = <AnalysisStatus, String>{
