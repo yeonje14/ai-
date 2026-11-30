@@ -5,7 +5,7 @@ import math
 import statistics
 from typing import Any
 
-MODEL_VERSION = 'syncnet-python-0.2.3-ab819ba'
+MODEL_VERSION = 'syncnet-python-0.2.3-ab819ba-frame-alignment-v2'
 # upstream min_track보다 프레임이 적어 SyncNet에서 제외한 구간의 원인 코드(docs/DESIGN.md §10, §15.3 2026-11-17)
 SEGMENT_TOO_SHORT = 'segment_too_short'
 # 구간 결과 → 축 상태 규칙(aggregate_status)과 결합 값(fusion_features)의 판. 둘 중 하나라도 바꾸면 올린다.

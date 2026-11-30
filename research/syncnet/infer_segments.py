@@ -143,14 +143,28 @@ def tracks_from_output(output) -> list[dict]:
         for i, (offset, conf, dist) in enumerate(zip(offsets, confidences, distances))])
 
 
-def cut_segment(video: Path, start: float, end: float, dest: Path, audio_index: int) -> None:
+def cut_segment(video: Path, start: float, end: float, dest: Path, audio_index: int) -> Path:
     # 같은 입력의 비디오/오디오를 동일 시간 창으로 절단한다. 하드웨어 인코더는 쓰지 않는다.
     # 오디오는 규칙이 고른 트랙(audio_index, 입력 전체의 스트림 번호)만 명시해 쓴다.
+    frames = round((end - start) * 25)
+    # trim/atrim은 demuxer가 edit list를 반영한 공통 시간축에서 작동한다.
+    # 양쪽의 첫 PTS를 독립적으로 지우면 늦게 시작한 스트림의 지연까지 사라진다.
+    video_filter = (f'trim=start={start},settb=AVTB,'
+                    f'setpts=PTS-STARTPTS+(STARTPTS-{start}/TB),'
+                    'fps=25:start_time=0:round=up:eof_action=pass,'
+                    # VFR에서는 다음 PTS까지 읽어 마지막 표시 프레임을 결정한다.
+                    # 실제 영상이 먼저 끝나면 남은 시간에는 얼굴 대신 검은 화면을 쓴다.
+                    f'tpad=stop=-1:stop_mode=add,trim=end_frame={frames}')
+    audio_filter = (f'aresample=16000:async=1:first_pts=0,atrim=start={start}:end={end},'
+                    'asetpts=PTS-STARTPTS')
+    # upstream의 25fps AVI 변환에서 오디오까지 재인코딩하면 MP3 지연으로 영상이 중복된다.
+    audio = dest.with_suffix('.wav')
     cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', str(video),
-           '-ss', str(start), '-t', str(end - start), '-map', '0:v:0', '-map', f'0:{int(audio_index)}',
-           '-c:v', 'ffv1', '-c:a', 'pcm_s16le', '-ar', '16000', '-ac', '1', str(dest)]
+           '-map', '0:v:0', '-vf', video_filter, '-fps_mode', 'passthrough', '-c:v', 'ffv1', str(dest),
+           '-map', f'0:{int(audio_index)}', '-af', audio_filter, '-c:a', 'pcm_s16le', '-ac', '1', str(audio)]
     subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return audio
 
 
 def audio_index_of(video: Path) -> int | None:
@@ -173,10 +187,10 @@ def infer_segments(request: dict, work: Path, pipeline) -> dict:
             with tempfile.TemporaryDirectory(prefix='segment-', dir=work) as tmp:
                 segment_dir = Path(tmp)
                 clip = segment_dir / 'clip.avi'
-                cut_segment(Path(request['video']), start, end, clip, audio_index)
+                audio = cut_segment(Path(request['video']), start, end, clip, audio_index)
                 if guard is not None:
                     guard.start(segment_dir / 'cache')
-                output = pipeline.inference(str(clip), cache_dir=str(segment_dir / 'cache'))
+                output = pipeline.inference(str(clip), audio_path=str(audio), cache_dir=str(segment_dir / 'cache'))
                 tracks = tracks_from_output(output)
                 if guard is not None and guard.short():
                     # upstream min_track 미만: SyncNet 판단에서 제외한다(docs/DESIGN.md §15.3 2026-11-17)
