@@ -112,9 +112,13 @@ def make_case(folder, name):
 
 def pcm(path, index, window=None):
     """index 트랙의 16kHz 모노 PCM(Gate·SyncNet과 같은 변환). window=(시작, 끝)이면 그 구간만."""
-    cut = [] if window is None else ["-ss", str(window[0]), "-t", str(window[1] - window[0])]
-    return subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), *cut, "-map", f"0:{index}",
+    data = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-map", f"0:{index}",
                            "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], check=True, capture_output=True).stdout
+    if window is None:
+        return data
+    # 합성 음성 트랙은 0초에서 시작한다. 전체 디코딩 PCM에서 같은 샘플 범위를 직접 읽는다.
+    start, end = (round(t * 16000) * 2 for t in window)
+    return data[start:end]
 
 
 def packets(path, spec):
@@ -161,8 +165,8 @@ def test_gate_syncnet_emulator_read_the_rule_selected_track(cases, name, tmp_pat
     clips = []
 
     class Pipeline:
-        def inference(self, clip, *, cache_dir):
-            clips.append(pcm(clip, 1))  # 클립의 stream 1 = 유일한 오디오
+        def inference(self, clip, *, audio_path, cache_dir):
+            clips.append(pcm(audio_path, 0))  # 별도 WAV의 유일한 스트림
             return ([], [], [], 0.0, 0.0, "", False)
 
     work = tmp_path / "syncnet"

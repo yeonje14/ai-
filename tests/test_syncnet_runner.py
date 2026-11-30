@@ -69,7 +69,7 @@ def test_segment_failure_does_not_prevent_next_segment_and_cleans(tmp_path, runn
     monkeypatch.setattr(mod, 'cut_segment', cut)
     class Pipeline:
         count = 0
-        def inference(self, video_path, *, cache_dir):
+        def inference(self, video_path, *, audio_path, cache_dir):
             self.count += 1
             cache = Path(cache_dir)
             cache.mkdir(parents=True)
@@ -143,7 +143,9 @@ def test_cut_command_has_shared_av_time_window_and_argument_list(tmp_path, monke
     cmd, kwargs = calls[0]
     assert isinstance(cmd, list) and kwargs.get('shell', False) is False
     assert cmd[cmd.index('-i') + 1] == str(source)
-    assert cmd[cmd.index('-ss') + 1] == '1.25' and cmd[cmd.index('-t') + 1] == '3.5'
+    video_filter = cmd[cmd.index('-vf') + 1]
+    assert 'trim=start=1.25,' in video_filter and 'trim=end_frame=88' in video_filter
+    assert 'atrim=start=1.25:end=4.75' in cmd[cmd.index('-af') + 1]
     # 오디오는 규칙이 고른 트랙만 명시한다(0:a:0 같은 FFmpeg 쪽 선택에 맡기지 않는다)
     assert [cmd[i + 1] for i, token in enumerate(cmd) if token == '-map'] == ['0:v:0', '0:2']
     assert cmd[cmd.index('-c:a') + 1] == 'pcm_s16le'
@@ -217,7 +219,7 @@ class FakeUpstream:
         self.real_calls += 1
         return [[0, 0, 10, 10, 0.99]] if self.faces else []
 
-    def inference(self, clip, cache_dir=None):
+    def inference(self, clip, *, audio_path, cache_dir):
         n = self.frames_by_clip.pop(0)
         self.current = n
         detections = [self.s3fd.detect_faces(object(), conf_th=0.9, scales=[0.25]) for _ in range(n)]
@@ -357,7 +359,7 @@ def test_track_failure_diagnostic(tmp_path, monkeypatch, faces, eligible_scene, 
         def _track(self, detections):
             return []
 
-        def inference(self, clip, cache_dir=None):
+        def inference(self, clip, *, audio_path, cache_dir):
             boxes = self.s3fd.detect_faces(object())
             if eligible_scene:
                 self._track(boxes)
