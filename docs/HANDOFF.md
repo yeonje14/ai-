@@ -1,5 +1,20 @@
 # HANDOFF
 
+## 기준 범위 v2 첫 analyze 사전 점검 (2026-11-30)
+
+2026-11-30 사용자 결정(analyze 전, 결과를 보기 전): 기준 범위 v2의 첫 analyze는 gate-v2로 봉인한다. 1-B(Vab)가 나중에 채택되면 별도 기준 폴더에서 다시 측정하며, 두 결과를 섞지 않는다.
+
+| 점검 항목 | 확인 결과 |
+|---|---|
+| main 반영 | `origin/main`의 첫 부모 이력에 #49 WaveRep PTS (`d7c8e8e`), #51 SyncNet 탐색 경계 (`e56020b`), #52 프레임 정렬 (`a5f872a`)이 있다. 코드의 `GATE_VERSION`은 `gate-v2`다. |
+| 트랙 기록 | 사람·조건별 `results/<사람>.<조건>.json`의 `axis_raw.syncnet.segments[].tracks[]`에 성공 트랙의 `track_index`, `offset_frames`, `lse_c`, `lse_d`가 함께 저장된다. 합성 트랙 3개로 결과 파서·요약·JSON 저장과 재읽기를 확인했다. ±15 경계 트랙의 수치는 제외되고 구간에 `sync_search_boundary`가 남는다. 향후 신뢰도 규칙은 보존된 트랙에 적용할 수 있다. |
+| 디스크와 봉인 | 데이터 볼륨 여유 약 14.9 GB(13.9 GiB), 실행기 정지선 10 GB. `data/research/seamless/range_v2/reference_version.json`은 없었다. 실제 봉인은 첫 실행에서 이뤄진다. |
+| 읽기 전용 상태 | `python -m scripts.evidence_range_run status`에서 fit은 fetch 성공 298·영구 실패 13, check는 성공 181·영구 실패 4다. 양쪽 모두 analyze 처리 0, 다음 order 0이다. |
+| 예상 시간 | 계획의 직렬 예산은 세션 통과율 25% 가정 시 11.2시간, 44% 가정 시 13.4시간이다. fetch를 제외한 Gate·세 축 추정치이며 재압축 인코딩과 재시도 시간은 별도다. #52 이후 전체 실측 시간은 확인 필요다. |
+| 정지·재개 | 역할별 예약 순서를 지키며 원본 25초 Gate를 한 사람 이상 통과한 세션을 한 번 센다. fit 100·check 60에 도달하면 각각 멈춘다. 영구 fetch 실패는 건너뛰고 미완료 fetch에서는 대기한다. 세션 시작 전 여유 공간이 정지선 미만이면 중단한다. 예약 소진 시 부족분을 보고하며 재압축·축 성공으로 보충하지 않는다. 신호별 공개 최소치는 별도 50/30이다. |
+
+합성 데이터로 정지·재개·봉인 관련 테스트 6개가 통과했다. 실행기 도움말에 남은 12-03은 이전 일정 문구이고 실제 검사는 Gate 버전 일치 여부다. 이번 작업은 문서와 사전 점검까지다. 실제 analyze는 별도 실행 요청을 기다린다.
+
 ## 공식 SyncNet 데모 기준점 대조 (2026-11-29)
 
 - 최신 main `e56020b`에서 `fix/syncnet-frame-alignment`를 만들었다. joonson/syncnet_python `907c0b579c2e2d83f0eae1b2ac9e720cde4e5623`의 원본 디렉터리에서 전용 venv로 `python demo_syncnet.py --videofile data/example.avi --tmp_dir <임시경로>`를 CPU로 두 번 실행했다. 두 번 모두 offset +3, Min dist 5.352, Confidence 10.087이다. README의 근삿값 +3, 5.353, 10.021과 offset은 일치하고 두 거리 통계의 표시값은 다르다.
@@ -129,7 +144,7 @@
 - **fetch 순서(PR #47 검토 반영):** 두 역할을 5:3(F F C F F C F C 반복)으로 번갈아 받는다. 역할 안 order·예약 목록·해시·analyze 정지 규칙은 그대로다. 한 역할이 끝나면 남은 역할을 이어서 받는다.
 - **실행하지 않음:** 실제 fetch·analyze. 사용자가 터미널에서 돌린다(`caffeinate -i python scripts/evidence_range_run.py fetch`, 예상 33시간, 440.8GB 전송, 25초본 약 11GB 누적).
 - **확인 필요:** 재압축 인코딩 시간(예산에 없음), WaveRep 프레임 번호와 Gate 구간 경계 대응, 공식 패키지 로그(`logs/seamless_interaction_fs.log`)에 URL이 남는지(파일럿 4쌍 뒤에는 "http" 0건), 실효 50Mbps 가정.
-- **남은 일:** 12-03 Gate 결정 → analyze. 통계 계산 스크립트(백분위·부트스트랩·Wilson)는 아직 없다.
+- **남은 일:** 첫 analyze는 2026-11-30 결정에 따라 gate-v2로 봉인한다. 통계 계산 스크립트는 이후 PR #49에서 반영했다.
 
 ## 3단계 웹과 Pages 녹화 재생 (2026-11-27, feat/web-redesign)
 
