@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import math
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import NormalDist, median
+from typing import NamedTuple
 
 import numpy as np
 
@@ -14,7 +15,7 @@ if __package__ in (None, ""):
 
 from scripts import evidence_range_run as run
 
-from server.axes.alignment.report import VSHIFT
+from server.axes.alignment.report import MODEL_VERSION, OFFSET_FPS, VSHIFT, finite_number
 
 SEED = 20261127
 REPLICATES = 2000
@@ -24,21 +25,40 @@ MAX_FPR = 0.05
 SIGNALS = ("waverep", "syncnet")
 
 
-def measurements(result):
-    """Gate 구간에서 성공한 트랙과 시간 대응이 기록된 프레임만 집계한다."""
-    gate = {(s["start_sec"], s["end_sec"]) for s in
+class SyncTrack(NamedTuple):
+    session: int
+    condition: str
+    segment: tuple[str, float, float]
+    device: str
+    offset: int
+    confidence: float
+
+
+def gate_bounds(result):
+    return {(s["start_sec"], s["end_sec"]) for s in
             (result.get("gate") or {}).get("eligible_segments", [])}
+
+
+def sync_tracks(result, gate):
+    """측정 때 저장한 모델·실행 장치를 대조하고 유효한 트랙만 반환한다."""
     sync = (result.get("axis_raw") or {}).get("syncnet") or {}
-    values = {}
+    axis = (result.get("axes") or {}).get("alignment") or {}
+    device = sync.get("device_used")
+    if (axis.get("model_version") != MODEL_VERSION or device not in ("cpu", "mps")
+            or axis.get("device_used") != device or sync.get("offset_fps") != OFFSET_FPS
+            or sync.get("status") not in ("completed", "partial")):
+        return
     for row in sync.get("segments") or []:
         bounds = row["start_sec"], row["end_sec"]
-        if bounds not in gate or row.get("status") != "completed" or sync.get("offset_fps") != 25:
+        if bounds not in gate or row.get("status") != "completed":
             continue
-        offsets = [t.get("offset_frames") for t in row.get("tracks") or []]
-        if offsets and all(type(x) is int for x in offsets):
-            inside = [abs(x) for x in offsets if abs(x) < VSHIFT]
-            if inside:
-                values[bounds] = median(inside) / 25
+        for track in row.get("tracks") or []:
+            offset, confidence = track.get("offset_frames"), track.get("lse_c")
+            if type(offset) is int and abs(offset) < VSHIFT and finite_number(confidence):
+                yield bounds, device, offset, confidence
+
+
+def wave_measurements(result, gate):
     wave = (result.get("axis_raw") or {}).get("waverep") or {}
     frames = wave.get("frames") or []
     wave_values = {}
@@ -50,11 +70,12 @@ def measurements(result):
             logits = [f["logit"] for f in frames if start <= f["clip_pts_sec"] < end]
             if logits:
                 wave_values[start, end] = median(logits)
-    return {"syncnet": values, "waverep": wave_values}
+    return wave_values
 
 
 def read_sessions(root, role, rows):
     sessions = []
+    tracks = []
     passed = 0
     stopped = False
     warnings = []
@@ -84,12 +105,14 @@ def read_sessions(root, role, rows):
                     result = run.read_json(directory / "results" / f"{who}.{condition}.json")
                     if isinstance(result.get("gate"), dict):
                         gate_flags[condition].append(run.gate_passed(result))
-                    signals = measurements(result)
+                    gate = gate_bounds(result)
+                    wave_values = wave_measurements(result, gate)
                     wave = (result.get("axis_raw") or {}).get("waverep") or {}
                     if wave.get("status") == "completed":
-                        mapping["mapped" if signals["waverep"] else "unverified"] += 1
-                    for signal, segments in signals.items():
-                        values[condition, signal].update({(who, *k): v for k, v in segments.items()})
+                        mapping["mapped" if wave_values else "unverified"] += 1
+                    values[condition, "waverep"].update({(who, *k): v for k, v in wave_values.items()})
+                    for bounds, device, offset, confidence in sync_tracks(result, gate):
+                        tracks.append(SyncTrack(len(sessions), condition, (who, *bounds), device, offset, confidence))
         for condition, flags in gate_flags.items():
             gate_by_condition[condition]["observed"] += 1
             gate_by_condition[condition]["passed"] += any(flags)
@@ -97,9 +120,42 @@ def read_sessions(root, role, rows):
         counts["processed"] += 1
         counts["passed"] += bool(state.get("session_passed"))
         sessions.append((row["vendor"], values))
-    return sessions, dict(reserved=len(rows), processed=len(sessions), passed=passed,
+    return sessions, tracks, dict(reserved=len(rows), processed=len(sessions), passed=passed,
                           target=run.TARGETS[role], waverep_mapping_counts=mapping, institutions=institutions, gate_by_condition=gate_by_condition,
                           excluded_after_stop_orders=warnings)
+
+
+def prefix_complete(stop):
+    return stop["passed"] >= stop["target"] or stop["processed"] == stop["reserved"]
+
+
+def fit_sync_confidence(tracks, stop):
+    by_device = defaultdict(list)
+    for track in tracks:
+        if track.condition == "original":
+            by_device[track.device].append(track.confidence)
+    device = next(iter(by_device)) if len(by_device) == 1 else None
+    values = by_device.get(device, [])
+    lower = float(np.percentile(values, 2.5, method="linear")) if values and prefix_complete(stop) else None
+    return dict(model_version=MODEL_VERSION, device=device, source_role="range_fit",
+                source_condition="original", percentile=2.5, interpolation="linear",
+                successful_tracks=sum(map(len, by_device.values())), min_lse_c=lower)
+
+
+def apply_sync_confidence(sessions, tracks, reference):
+    offsets = defaultdict(list)
+    excluded = Counter()
+    lower = reference["min_lse_c"]
+    for track in tracks:
+        if lower is None or track.device != reference["device"]:
+            continue
+        if track.confidence < lower:
+            excluded[track.condition] += 1
+        else:
+            offsets[track.session, track.condition, track.segment].append(abs(track.offset))
+    for (session, condition, segment), frames in offsets.items():
+        sessions[session][1][condition, "syncnet"][segment] = median(frames) / OFFSET_FPS
+    return {condition: excluded[condition] for condition in run.CONDITIONS}
 
 
 def bootstrap_weights(vendors):
@@ -257,11 +313,15 @@ def generate(root, rows):
     hashes = {role: run.RANGE_LISTS[role][1] for role in run.ROLES}
     if not seal.get("gate_version") or seal.get("reservation_sha256") != hashes or seal.get("targets") != run.TARGETS:
         raise ValueError("Gate 봉인·예약 해시·정지 규칙 확인 필요")
-    samples, stops = {}, {}
+    samples, tracks, stops = {}, {}, {}
     for role in run.ROLES:
-        samples[role], stops[role] = read_sessions(root, role, rows[role])
+        samples[role], tracks[role], stops[role] = read_sessions(root, role, rows[role])
+    confidence = fit_sync_confidence(tracks["range_fit"], stops["range_fit"])
+    for role in run.ROLES:
+        stops[role]["sync_low_confidence"] = apply_sync_confidence(samples[role], tracks[role], confidence)
     version = {k: seal.get(k) for k in ("gate_version", "reservation_sha256", "runner_sha256", "preprocess_rule")}
-    version.update(seed=SEED, replicates=REPLICATES, conditions=run.CONDITIONS, rules="range-v2.1",
+    version.update(seed=SEED, replicates=REPLICATES, conditions=run.CONDITIONS, rules="range-v2.2",
+                   sync_confidence=confidence,
                    targets=run.TARGETS, window_sec=25, upper_percentile=BOUNDARY,
                    min_fit=MIN_FIT, min_check=MIN_CHECK, max_session_fpr=MAX_FPR,
                    signals=SIGNALS, stats_sha256=run.sha256_file(Path(__file__)))
@@ -272,9 +332,8 @@ def generate(root, rows):
         mapping_status = "일부 대응 미검증(보류)" if unverified else "프레임 PTS 대응"
     report = dict(reference_version=version, stopping=stops, waverep_mapping=mapping_status,
                   conditions=compute(samples["range_fit"], samples["range_check"]))
-    incomplete = any(s["passed"] < s["target"] and s["processed"] < s["reserved"] for s in stops.values())
-    report["analysis_prefix_complete"] = not incomplete
-    if incomplete:
+    report["analysis_prefix_complete"] = all(prefix_complete(stop) for stop in stops.values())
+    if not report["analysis_prefix_complete"]:
         for condition in report["conditions"].values():
             for row in condition["signals"].values():
                 row["status"] = "not_published"
