@@ -1,5 +1,13 @@
 # HANDOFF
 
+## SyncNet 트랙 신뢰도 규칙 사전 고정 (2026-12-06)
+
+- 작업 1은 오프라인 기준 범위 통계까지다. 정지 지점까지 읽은 fit 원본의 두 사람에게서 측정 모델·실제 장치가 호환되는 성공 트랙을 모은다. LSE-C 2.5백분위(선형 보간) 미만은 제외하고 동점은 유지한다. 같은 하한을 두 역할의 두 조건에 적용한 뒤 구간별 절대 시차 중앙값과 세션별 최댓값을 계산한다.
+- `stats/stats.json`의 `reference_version.sync_confidence`가 하한·모델·장치·출처·계산법·트랙 수를 담는다. 역할·조건별 `stopping.<역할>.sync_low_confidence`의 값은 하한 미만으로 제외한 **트랙 수**다. fit 정지 지점 미도달, 유효 트랙 없음, fit 실제 장치 혼재 시 하한은 null이며 WaveRep 통계는 계속 계산한다.
+- 실측 봉인 유지. 작업 1에서는 임시 디렉터리에서 합성 수치로 보고서 생성과 저장을 검증했다. 실제 range_v2 파일은 열람·집계하지 않았다. 공개 API·Worker·Flutter 적용은 별도 승인 대상이다.
+- 검증. trinity Python에서 `python -m pytest -q tests/test_evidence_range_stats.py tests/test_evidence_range_run.py` 47개 통과, `python -m pytest -q -rs` 1,065개 통과·87개 건너뜀·0개 실패. 복제본에 없는 연구 venv·모델·표본 등 선택 의존성이 필요한 검사는 미검증이다. `app/`에서 `flutter test --no-pub --reporter expanded` 204개 통과.
+- 인계 순서. 사용자가 이 PR을 merge한 뒤 최신 main에서 `research/range-v2-stats`를 만든다. 작업 2에서 봉인 버전과 해시, 예약 소진과 12-03 범위 축소를 기록한 다음 고정된 규칙으로 실측 통계를 실행한다.
+
 ## 기준 범위 v2 첫 analyze 사전 점검 (2026-11-30)
 
 2026-11-30 사용자 결정(analyze 전, 결과를 보기 전): 기준 범위 v2의 첫 analyze는 gate-v2로 봉인한다. 1-B(Vab)가 나중에 채택되면 별도 기준 폴더에서 다시 측정하며, 두 결과를 섞지 않는다.

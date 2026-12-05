@@ -79,12 +79,14 @@ def test_files_and_stop(tmp_path, monkeypatch):
             run.write_json(directory / "state.json", dict(analyze=dict(status="done", session_passed=True,
                            people={"A": {"status": "measured"}})))
             segment = dict(start_sec=1, end_sec=2)
-            result = dict(gate=dict(eligible_segments=[segment]), axis_raw=dict(
-                syncnet=dict(offset_fps=25, segments=[dict(**segment, status="completed",
-                             tracks=[dict(offset_frames=-3), dict(offset_frames=1)])]),
+            result = dict(gate=dict(eligible_segments=[segment]), axes={"alignment": dict(
+                model_version=stats.MODEL_VERSION, device_used="cpu")}, axis_raw=dict(
+                syncnet=dict(status="completed", device_used="cpu", offset_fps=25, segments=[dict(**segment, status="completed",
+                             tracks=[dict(offset_frames=-3, lse_c=2+i), dict(offset_frames=1, lse_c=2+i)])]),
                 waverep=dict(frames=[dict(index=30, logit=5)], sampling=dict(sample_fps=1))))
             run.write_json(directory / "results/A.original.json", result)
     report = stats.generate(tmp_path, rows)
+    assert report["reference_version"]["sync_confidence"]["successful_tracks"] == 2
     assert report["conditions"]["original"]["signals"]["syncnet"]["session_maxima"] == [0.08]
     assert report["conditions"][run.RECOMPRESS_PROFILE]["signals"]["syncnet"]["missing_fit"] == 1
     assert report["stopping"]["range_fit"]["excluded_after_stop_orders"] == [1]
@@ -112,7 +114,7 @@ def test_corrupt_prefix_excludes_results_beyond_gap(tmp_path):
     for i in (0, 2):
         directory = run.session_dir(tmp_path, "range_fit", i)
         run.write_json(directory / "state.json", {"analyze": {"status": run.SKIPPED}})
-    samples, stop = stats.read_sessions(tmp_path, "range_fit", rows)
+    samples, _, stop = stats.read_sessions(tmp_path, "range_fit", rows)
     assert len(samples) == 1 and stop["passed"] == 0
     assert stop["excluded_after_stop_orders"] == [2]
 
@@ -129,9 +131,9 @@ def test_wave_frame_times_and_legacy():
     wave = dict(status="completed", frames=[dict(index=i, clip_pts_sec=t, logit=x)
                 for i, t, x in [(30, 1, -4), (53, 1.8, 2), (60, 2, 8), (90, 3, 99)]])
     result = {"gate": gate, "axis_raw": {"waverep": wave}}
-    assert stats.measurements(result)["waverep"] == {(1, 2): -1, (2, 3): 8}
+    assert stats.wave_measurements(result, stats.gate_bounds(result)) == {(1, 2): -1, (2, 3): 8}
     del wave["frames"][0]["clip_pts_sec"]
-    assert stats.measurements(result)["waverep"] == {}
+    assert stats.wave_measurements(result, stats.gate_bounds(result)) == {}
 
 
 def test_wave_summary_uses_decoded_index_and_clip_origin(monkeypatch, tmp_path):
@@ -147,10 +149,93 @@ def test_wave_summary_uses_decoded_index_and_clip_origin(monkeypatch, tmp_path):
     assert "clip_pts_sec" not in pair._summ_waverep(raw, tmp_path / "synthetic")["frames"][0]
 
 
-def test_legacy_search_boundary_tracks_are_missing():
-    segments = [dict(start_sec=i, end_sec=i+1, status="completed",
-                     tracks=[dict(offset_frames=x) for x in offsets])
-                for i, offsets in enumerate([[-15, 15], [15, -14]])]
-    result = {"gate": {"eligible_segments": segments},
-              "axis_raw": {"syncnet": {"segments": segments, "offset_fps": 25}}}
-    assert stats.measurements(result)["syncnet"] == {(1, 2): 14 / 25}
+def synthetic_result(tracks, *, device="cpu", model=stats.MODEL_VERSION):
+    bounds = dict(start_sec=1, end_sec=3)
+    def segment(start, end, status, pairs):
+        return dict(start_sec=start, end_sec=end, status=status,
+                    tracks=[dict(offset_frames=x, lse_c=c) for x, c in pairs])
+    return dict(gate=dict(eligible_segments=[bounds, dict(start_sec=3, end_sec=5)]),
+                axes=dict(alignment=dict(model_version=model, device_used=device)),
+                axis_raw=dict(syncnet=dict(status="partial", offset_fps=25, device_used=device,
+                    segments=[segment(1, 3, "completed", tracks),
+                              segment(3, 5, "error", [(7, -100)]),
+                              segment(6, 8, "completed", [(8, -100)])]),
+                    waverep=dict(status="completed", frames=[dict(clip_pts_sec=1, logit=4)])))
+
+
+def synthetic_report(tmp_path, fit_people, other):
+    rows = {role: [dict(order=0, vendor="V00")] for role in run.ROLES}
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version="synthetic",
+                   targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
+    for role in run.ROLES:
+        directory = run.session_dir(tmp_path, role, 0)
+        people = {who: dict(status="measured") for who in fit_people}
+        run.write_json(directory / "state.json", dict(analyze=dict(status="done", session_passed=True, people=people)))
+        for condition in run.CONDITIONS:
+            for who, original in fit_people.items():
+                result = original if (role, condition) == ("range_fit", "original") else other
+                run.write_json(directory / "results" / f"{who}.{condition}.json", result)
+    stats.generate(tmp_path, rows)
+    return run.read_json(tmp_path / "stats/stats.json")
+
+
+def test_fit_only_track_percentile_then_segment_median(tmp_path):
+    # 두 사람의 fit 원본에서 [0, 40, 80]의 2.5백분위는 2다.
+    first = synthetic_result([(14, 0), (-15, -100), (15, -100), (7, None)])
+    first["axis_raw"]["syncnet"]["segments"][0]["tracks"].append({"offset_frames": 5})
+    fit = {"A": first, "B": synthetic_result([(-2, 40), (6, 80)])}
+    for extreme in (10000, 1000000):
+        check = synthetic_result([(14, 1), (-4, 2), (8, extreme)])
+        report = synthetic_report(tmp_path, fit, check)
+        reference = report["reference_version"]["sync_confidence"]
+        assert reference == dict(model_version=stats.MODEL_VERSION, device="cpu", source_role="range_fit",
+                                 source_condition="original", percentile=2.5, interpolation="linear",
+                                 successful_tracks=3, min_lse_c=2)
+        assert report["conditions"]["original"]["signals"]["syncnet"]["session_maxima"] == [4/25]
+        assert report["conditions"][run.RECOMPRESS_PROFILE]["signals"]["syncnet"]["session_maxima"] == [6/25]
+        for condition in run.CONDITIONS:
+            assert report["stopping"]["range_check"]["sync_low_confidence"][condition] == 2
+
+
+@pytest.mark.parametrize("case", ["empty", "model", "device", "fps", "mixed", "below"])
+def test_missing_sync_preserves_wave(tmp_path, case):
+    original = synthetic_result([(2, 5)])
+    other = synthetic_result([(3, 5)])
+    fit = {"A": original}
+    if case == "empty":
+        original["axis_raw"]["syncnet"]["segments"][0]["tracks"] = []
+    elif case == "model":
+        other["axes"]["alignment"]["model_version"] = "different"
+    elif case == "device":
+        other = synthetic_result([(3, 5)], device="mps")
+    elif case == "fps":
+        other["axis_raw"]["syncnet"]["offset_fps"] = 30
+    elif case == "mixed":
+        fit["B"] = synthetic_result([(3, 6)], device="mps")
+    else:
+        other = synthetic_result([(3, 4)])
+    report = synthetic_report(tmp_path, fit, other)
+    reference = report["reference_version"]["sync_confidence"]
+    assert reference["min_lse_c"] == (None if case in ("empty", "mixed") else 5)
+    for condition in run.CONDITIONS:
+        signals = report["conditions"][condition]["signals"]
+        assert signals["syncnet"]["n_check"] == 0
+        assert signals["waverep"]["n_check"] == signals["waverep"]["n_fit"] == 1
+
+
+def test_incomplete_fit_with_valid_track_has_no_lower_bound():
+    track = stats.SyncTrack(0, "original", ("A", 1, 3), "cpu", -14, 5)
+    confidence = stats.fit_sync_confidence([track], dict(passed=1, target=2, processed=1, reserved=3))
+    assert confidence["successful_tracks"] == 1
+    assert confidence["min_lse_c"] is None
+
+
+def test_recorded_metadata_and_nonfinite_tracks():
+    result = synthetic_result([(14, float("nan")), (-14, float("inf")), (-14, 3)])
+    gate = stats.gate_bounds(result)
+    assert list(stats.sync_tracks(result, gate)) == [((1, 3), "cpu", -14, 3)]
+    result["axes"]["alignment"]["device_used"] = "mps"
+    assert list(stats.sync_tracks(result, gate)) == []
+    result["axes"]["alignment"].pop("model_version")
+    result["axes"]["alignment"]["device_used"] = "cpu"
+    assert list(stats.sync_tracks(result, gate)) == []
