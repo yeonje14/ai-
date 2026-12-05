@@ -114,7 +114,7 @@ def test_corrupt_prefix_excludes_results_beyond_gap(tmp_path):
     for i in (0, 2):
         directory = run.session_dir(tmp_path, "range_fit", i)
         run.write_json(directory / "state.json", {"analyze": {"status": run.SKIPPED}})
-    samples, _, stop = stats.read_sessions(tmp_path, "range_fit", rows)
+    samples, _, _, stop = stats.read_sessions(tmp_path, "range_fit", rows)
     assert len(samples) == 1 and stop["passed"] == 0
     assert stop["excluded_after_stop_orders"] == [2]
 
@@ -139,10 +139,11 @@ def test_wave_frame_times_and_legacy():
 def test_wave_summary_uses_decoded_index_and_clip_origin(monkeypatch, tmp_path):
     from scripts import seamless_first_pair as pair
 
-    raw = dict(status="completed", video={"frame_count": 4},
+    raw = dict(status="completed", video={"frame_count": 4}, model={"device_used": "mps"},
                frames=[dict(index=2, time_sec=0.2, logit=-1.25)])
     monkeypatch.setattr(pair, "_frame_pts", lambda src, n: [3, 3.09, 3.21, 3.29])
     summary = pair._summ_waverep(raw, tmp_path / "synthetic")
+    assert summary["device_used"] == "mps"
     assert summary["first_frame_pts_sec"] == 3
     assert summary["frames"] == [dict(index=2, clip_pts_sec=0.21, logit=-1.25)]
     monkeypatch.setattr(pair, "_frame_pts", lambda src, n: [])
@@ -155,12 +156,13 @@ def synthetic_result(tracks, *, device="cpu", model=stats.MODEL_VERSION):
         return dict(start_sec=start, end_sec=end, status=status,
                     tracks=[dict(offset_frames=x, lse_c=c) for x, c in pairs])
     return dict(gate=dict(eligible_segments=[bounds, dict(start_sec=3, end_sec=5)]),
-                axes=dict(alignment=dict(model_version=model, device_used=device)),
+                axes=dict(alignment=dict(model_version=model, device_used=device),
+                          signal=dict(model_version="waverep-dinov2-G4", device_used="cpu", status="completed")),
                 axis_raw=dict(syncnet=dict(status="partial", offset_fps=25, device_used=device,
                     segments=[segment(1, 3, "completed", tracks),
                               segment(3, 5, "error", [(7, -100)]),
                               segment(6, 8, "completed", [(8, -100)])]),
-                    waverep=dict(status="completed", frames=[dict(clip_pts_sec=1, logit=4)])))
+                    waverep=dict(status="completed", device_used="cpu", frames=[dict(clip_pts_sec=1, logit=4)])))
 
 
 def synthetic_report(tmp_path, fit_people, other):
@@ -239,3 +241,132 @@ def test_recorded_metadata_and_nonfinite_tracks():
     result["axes"]["alignment"].pop("model_version")
     result["axes"]["alignment"]["device_used"] = "cpu"
     assert list(stats.sync_tracks(result, gate)) == []
+
+
+@pytest.mark.parametrize("unpaired", ["waverep", "syncnet"])
+@pytest.mark.parametrize("n_pairs", [0, 29])
+def test_publication_requires_own_pairs(tmp_path, unpaired, n_pairs):
+    rows = {}
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version="synthetic",
+                   targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
+    for role, count in [("range_fit", 50), ("range_check", 30)]:
+        rows[role] = [dict(order=i, vendor="V00") for i in range(count)]
+        for i in range(count):
+            directory = run.session_dir(tmp_path, role, i)
+            run.write_json(directory / "state.json", dict(analyze=dict(status="done", session_passed=True,
+                           people={"A": {"status": "measured"}})))
+            for cond in run.CONDITIONS:
+                result = synthetic_result([(2, 5)])
+                later = dict(start_sec=4, end_sec=6)
+                result["gate"]["eligible_segments"] = [dict(start_sec=1, end_sec=3), later]
+                if role == "range_check" and i < min(2, n_pairs):
+                    if unpaired == "syncnet":
+                        result["axis_raw"]["syncnet"]["segments"][0]["tracks"][0]["offset_frames"] = 9
+                    else:
+                        result["axis_raw"]["waverep"]["frames"][0]["logit"] = 9
+                if cond != "original" and role == "range_check" and i >= n_pairs:
+                    if unpaired == "syncnet":
+                        result["axis_raw"]["syncnet"]["segments"][0].update(later)
+                    else:
+                        result["axis_raw"]["waverep"]["frames"][0]["clip_pts_sec"] = 4
+                run.write_json(directory / "results" / f"A.{cond}.json", result)
+    stats.generate(tmp_path, rows)
+    report = run.read_json(tmp_path / "stats/stats.json")
+    for cond in run.CONDITIONS:
+        for signal, row in report["conditions"][cond]["signals"].items():
+            assert (row["n_fit"], row["n_check"]) == (50, 30)
+            if signal == unpaired:
+                assert len(row["comparisons"]) == 30
+                assert sum(c["display_status"] == "abstained" for c in row["comparisons"]) == 30 - n_pairs
+                assert row["status"] == "not_published"
+                assert row["n_check_paired"] == n_pairs
+            else:
+                assert row["status"] == "published"
+                assert row["n_check_paired"] == 30
+            assert row["n_check_all_abstained"] == 0
+
+        diagnostic = report["conditions"][cond]["diagnostic_session_rate"]
+        blocking = report["conditions"][cond]["publication_session_rate"]
+        assert (diagnostic["numerator"], diagnostic["denominator"]) == (min(2, n_pairs), 30)
+        assert (blocking["numerator"], blocking["denominator"]) == (0, 30)
+        assert blocking["signals"] == [s for s in stats.SIGNALS if s != unpaired]
+        assert blocking["wilson95"] == pytest.approx(stats.rate([False]*30, 30)["wilson95"])
+    summary = (tmp_path / "stats/summary.md").read_text()
+    assert "진단용" in summary and "공개 차단용" in summary
+
+
+@pytest.mark.parametrize("n", [0, 1, 29, 30])
+def test_paired_session_minimum_includes_abstained(n):
+    fit = sessions(range(50))
+    check = sessions([0]*30, duplicate=True)
+    for i, (_, values) in enumerate(check):
+        # 측정은 30세션 모두 성공. 첫 n세션은 조건 간 판정이 달라 표시를 보류한다.
+        compressed = values[run.RECOMPRESS_PROFILE, "syncnet"]
+        values[run.RECOMPRESS_PROFILE, "syncnet"] = {
+            (who, start + (10 if i >= n else 0), end + (10 if i >= n else 0)): 999
+            for who, start, end in compressed}
+    for cond in stats.compute(fit, check).values():
+        blocking = cond["publication_session_rate"]
+        assert blocking["estimate"] == (0 if n == 30 else None)
+        assert blocking["denominator"] == (30 if n == 30 else 0)
+        row = cond["signals"]["syncnet"]
+        assert row["n_check"] == 30
+        assert row["n_check_paired"] == row["n_check_all_abstained"] == n
+        assert row["status"] == ("published" if n == 30 else "not_published")
+
+
+@pytest.mark.parametrize("issue", ["model", "no_model", "device", "no_raw_device", "disagree", "mixed_fit"])
+def test_incompatible_wave_keeps_sync(tmp_path, issue):
+    fit = {"A": synthetic_result([(2, 5)])}
+    other = synthetic_result([(2, 5)])
+    axis = other["axes"]["signal"]
+    raw = other["axis_raw"]["waverep"]
+    if issue == "model":
+        axis["model_version"] = "other"
+    elif issue == "no_model":
+        del axis["model_version"]
+    elif issue == "no_raw_device":
+        del raw["device_used"]
+    elif issue == "disagree":
+        axis["device_used"] = "mps"
+    elif issue == "device":
+        axis["device_used"] = raw["device_used"] = "mps"
+    else:
+        fit["B"] = synthetic_result([(2, 5)])
+        fit["B"]["axes"]["signal"]["device_used"] = fit["B"]["axis_raw"]["waverep"]["device_used"] = "mps"
+    report = synthetic_report(tmp_path, fit, other)
+    for cond in report["conditions"].values():
+        assert cond["signals"]["syncnet"]["n_check"] == 1
+        assert cond["signals"]["waverep"]["n_check"] == 0
+
+
+@pytest.mark.parametrize("second_event", [0, 1])
+def test_candidates_share_one_union_rate(second_event):
+    fit = sessions(range(50))
+    check = sessions([0]*30, duplicate=True)
+    for _, values in fit + check:
+        for cond in run.CONDITIONS:
+            values[cond, "waverep"] = values[cond, "syncnet"].copy()
+    for sig, index in [("waverep", 0), ("syncnet", second_event)]:
+        for cond in run.CONDITIONS:
+            segments = check[index][1][cond, sig]
+            segments.update(dict.fromkeys(segments, 999))
+    for result in stats.compute(fit, check).values():
+        rate = result["publication_session_rate"]
+        assert (rate["numerator"], rate["denominator"]) == (1 + second_event, 30)
+        assert {r["status"] for r in result["signals"].values()} == {
+            "release_blocked" if second_event else "published"}
+
+
+def test_only_subminimum_signal_in_extra_session():
+    fit = sessions(range(50))
+    check = sessions([0]*30)
+    for _, values in fit:
+        for cond in run.CONDITIONS:
+            values[cond, "waverep"] = values[cond, "syncnet"].copy()
+    extra = {(cond, "waverep"): {("A", 0, 1): 999} for cond in run.CONDITIONS}
+    result = stats.compute(fit, check + [("V00", extra)])["original"]
+    diag, block = result["diagnostic_session_rate"], result["publication_session_rate"]
+    assert (diag["numerator"], diag["denominator"]) == (1, 31)
+    assert (block["numerator"], block["denominator"]) == (0, 30)
+    assert result["any_rare_session_rate"]["denominator"] == 30  # 기존 지표

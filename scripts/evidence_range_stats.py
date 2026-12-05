@@ -73,8 +73,44 @@ def wave_measurements(result, gate):
     return wave_values
 
 
+class WaveMeasurement(NamedTuple):
+    session: int
+    condition: str
+    person: str
+    version: tuple[str, str] | None
+    segments: dict
+
+
+def recorded_wave_version(result):
+    axis = (result.get("axes") or {}).get("signal") or {}
+    wave = result["axis_raw"]["waverep"]
+    device = wave.get("device_used")
+    if (axis.get("model_version") == "waverep-dinov2-G4" and axis.get("status") == "completed"
+            and device in ("cpu", "mps") and axis.get("device_used") == device):
+        return axis["model_version"], device
+    return None
+
+
+def apply_wave_reference(samples, waves, stops):
+    versions = {wave.version for wave in waves["range_fit"]
+                if wave.condition == "original" and wave.version is not None}
+    reference = next(iter(versions)) if len(versions) == 1 else None
+    for role, measurements in waves.items():
+        excluded = Counter()
+        for wave in measurements:
+            if reference is None or wave.version != reference:
+                excluded[wave.condition] += 1
+                continue
+            values = samples[role][wave.session][1]
+            values[wave.condition, "waverep"].update({
+                (wave.person, *bounds): value for bounds, value in wave.segments.items()})
+        stops[role]["waverep_version_excluded_people"] = {c: excluded[c] for c in run.CONDITIONS}
+    return dict(model_version=reference[0], device=reference[1]) if reference else None
+
+
 def read_sessions(root, role, rows):
     sessions = []
+    waves = []
     tracks = []
     passed = 0
     stopped = False
@@ -110,7 +146,9 @@ def read_sessions(root, role, rows):
                     wave = (result.get("axis_raw") or {}).get("waverep") or {}
                     if wave.get("status") == "completed":
                         mapping["mapped" if wave_values else "unverified"] += 1
-                    values[condition, "waverep"].update({(who, *k): v for k, v in wave_values.items()})
+                    if wave_values:
+                        waves.append(WaveMeasurement(len(sessions), condition, who,
+                                                     recorded_wave_version(result), wave_values))
                     for bounds, device, offset, confidence in sync_tracks(result, gate):
                         tracks.append(SyncTrack(len(sessions), condition, (who, *bounds), device, offset, confidence))
         for condition, flags in gate_flags.items():
@@ -120,7 +158,7 @@ def read_sessions(root, role, rows):
         counts["processed"] += 1
         counts["passed"] += bool(state.get("session_passed"))
         sessions.append((row["vendor"], values))
-    return sessions, tracks, dict(reserved=len(rows), processed=len(sessions), passed=passed,
+    return sessions, tracks, waves, dict(reserved=len(rows), processed=len(sessions), passed=passed,
                           target=run.TARGETS[role], waverep_mapping_counts=mapping, institutions=institutions, gate_by_condition=gate_by_condition,
                           excluded_after_stop_orders=warnings)
 
@@ -214,7 +252,16 @@ def rate(ratios, n_sessions):
     return dict(numerator=numerator, denominator=n, estimate=p, wilson95=ci, missing=n_sessions-n)
 
 
-def compute(fit, check):
+def union_session_rate(events_by_signal, signals, total):
+    """조건 내 신호들의 짝비교 세션을 합치며, 같은 세션은 한 번만 센다."""
+    sessions = {}
+    for signal in signals:
+        for session, rare in events_by_signal[signal].items():
+            sessions[session] = sessions.get(session, False) or rare
+    return dict(signals=signals, **rate(list(sessions.values()), total))
+
+
+def compute(fit, check, *, prefix_is_complete=True):
     weights = bootstrap_weights([v for v, _ in fit])
     output = {}
     labels = {}
@@ -239,7 +286,7 @@ def compute(fit, check):
                                    status="eligible" if publish else "not_published")
             cache = {}
             observations = []
-            if publish:
+            if n >= MIN_FIT and ref.threshold is not None:
                 for i, (_, values) in enumerate(check):
                     for segment, value in values.get(key, {}).items():
                         if value not in cache:
@@ -254,46 +301,68 @@ def compute(fit, check):
         output[condition] = dict(signals=signals)
 
     # 같은 사람의 두 조건 중 공통 Gate 시간에서만 표시 판정을 검증한다.
+    # 종전 합산 오탐 통계의 대상은 두 조건 모두 개별 측정 최소치를 채운 신호다.
+    rate_signals = {signal for signal in SIGNALS
+                    if all(output[c]["signals"][signal]["status"] == "eligible" for c in run.CONDITIONS)}
     marginal = {}
     for condition, other in (run.CONDITIONS, run.CONDITIONS[::-1]):
         marginal[condition] = {}
         fractions, events = [], []
+        events_by_signal = {signal: {} for signal in SIGNALS}
+        paired_counts = Counter()
+        abstained_counts = Counter()
         for i, (_, values) in enumerate(check):
             flags = {}
             condition_labels = []
             for signal in SIGNALS:
+                displays = []
+                paired = False
+                eligible = output[condition]["signals"][signal]["status"] != "not_published"
                 for segment in values.get((condition, signal), {}):
+                    who, start, end = segment
+                    peers = [peer for peer in values.get((other, signal), {})
+                             if peer[0] == who and max(start, peer[1]) < min(end, peer[2])]
+                    paired |= bool(peers)
                     label = labels.get((i, condition, segment, signal))
                     if label is None:
                         continue
-                    condition_labels.append(label["status"])
-                    who, start, end = segment
-                    # 다른 조건의 같은 사람·시간에 같은 신호가 있을 때만 화면 비교 가능.
-                    peers = [labels.get((i, other, peer, signal))
-                             for peer in values.get((other, signal), {})
-                             if peer[0] == who and max(start, peer[1]) < min(end, peer[2])]
-                    peer_status = {p["status"] for p in peers if p is not None}
-                    agrees = peer_status == {label["status"]}
-                    display = label["status"] if agrees else "abstained"
+                    if eligible:
+                        condition_labels.append(label["status"])
+                    peer_status = {labels[i, other, peer, signal]["status"] for peer in peers
+                                   if (i, other, peer, signal) in labels}
+                    display = label["status"] if peer_status == {label["status"]} else "abstained"
                     label["display_status"] = display
                     if peer_status:
-                        flags[segment] = flags.get(segment, False) or display == "rare"
+                        displays.append(display)
+                        if signal in rate_signals:
+                            flags[segment] = flags.get(segment, False) or display == "rare"
+                if displays:
+                    events_by_signal[signal][i] = "rare" in displays
+                paired_counts[signal] += paired
+                abstained_counts[signal] += bool(displays) and all(d == "abstained" for d in displays)
             if condition_labels:
                 marginal[condition][i] = "rare" in condition_labels
             if flags:
                 fractions.append(sum(flags.values()) / len(flags))
                 events.append(any(flags.values()))
-        combined = rate(events, len(check))
+        candidates = [signal for signal in SIGNALS if prefix_is_complete
+                      and signal in rate_signals and paired_counts[signal] >= MIN_CHECK]
+        compared = [signal for signal in SIGNALS if events_by_signal[signal]]
+        diagnostic = union_session_rate(events_by_signal, compared, len(check))
+        blocking = union_session_rate(events_by_signal, candidates, len(check))
         output[condition].update(mean_session_segment_rate=rate(fractions, len(check)),
-                                 any_rare_session_rate=combined)
-        for row in output[condition]["signals"].values():
-            if row["status"] == "eligible":
-                if not events:
-                    row["status"] = "not_published"
-                elif combined["estimate"] > MAX_FPR:
-                    row["status"] = "release_blocked"
-                else:
-                    row["status"] = "published"
+                                 any_rare_session_rate=rate(events, len(check)),
+                                 diagnostic_session_rate=diagnostic,
+                                 publication_session_rate=blocking)
+        for signal, row in output[condition]["signals"].items():
+            row["n_check_paired"] = paired_counts[signal]
+            row["n_check_all_abstained"] = abstained_counts[signal]
+            if signal not in candidates:
+                row["status"] = "not_published"
+            elif blocking["estimate"] > MAX_FPR:
+                row["status"] = "release_blocked"
+            else:
+                row["status"] = "published"
     original, compressed = run.CONDITIONS
     paired = sorted(marginal[original].keys() & marginal[compressed].keys())
     changes = [int(marginal[compressed][i]) - int(marginal[original][i]) for i in paired]
@@ -313,14 +382,16 @@ def generate(root, rows):
     hashes = {role: run.RANGE_LISTS[role][1] for role in run.ROLES}
     if not seal.get("gate_version") or seal.get("reservation_sha256") != hashes or seal.get("targets") != run.TARGETS:
         raise ValueError("Gate 봉인·예약 해시·정지 규칙 확인 필요")
-    samples, tracks, stops = {}, {}, {}
+    samples, tracks, waves, stops = {}, {}, {}, {}
     for role in run.ROLES:
-        samples[role], tracks[role], stops[role] = read_sessions(root, role, rows[role])
+        samples[role], tracks[role], waves[role], stops[role] = read_sessions(root, role, rows[role])
     confidence = fit_sync_confidence(tracks["range_fit"], stops["range_fit"])
     for role in run.ROLES:
         stops[role]["sync_low_confidence"] = apply_sync_confidence(samples[role], tracks[role], confidence)
+    wave_reference = apply_wave_reference(samples, waves, stops)
     version = {k: seal.get(k) for k in ("gate_version", "reservation_sha256", "runner_sha256", "preprocess_rule")}
-    version.update(seed=SEED, replicates=REPLICATES, conditions=run.CONDITIONS, rules="range-v2.2",
+    version.update(seed=SEED, replicates=REPLICATES, conditions=run.CONDITIONS, rules="range-v2.4",
+                   waverep=wave_reference,
                    sync_confidence=confidence,
                    targets=run.TARGETS, window_sec=25, upper_percentile=BOUNDARY,
                    min_fit=MIN_FIT, min_check=MIN_CHECK, max_session_fpr=MAX_FPR,
@@ -330,13 +401,10 @@ def generate(root, rows):
     mapping_status = "대응 미검증(보류)"
     if mapped:
         mapping_status = "일부 대응 미검증(보류)" if unverified else "프레임 PTS 대응"
+    complete = all(prefix_complete(stop) for stop in stops.values())
     report = dict(reference_version=version, stopping=stops, waverep_mapping=mapping_status,
-                  conditions=compute(samples["range_fit"], samples["range_check"]))
-    report["analysis_prefix_complete"] = all(prefix_complete(stop) for stop in stops.values())
-    if not report["analysis_prefix_complete"]:
-        for condition in report["conditions"].values():
-            for row in condition["signals"].values():
-                row["status"] = "not_published"
+                  analysis_prefix_complete=complete,
+                  conditions=compute(samples["range_fit"], samples["range_check"], prefix_is_complete=complete))
     dest = root / "stats"
     run.write_json(dest / "stats.json", report)
     lines = ["# 25초 구간 기준 검증", "", f"Gate {version['gate_version']} · 시드 {SEED}",
@@ -350,13 +418,21 @@ def generate(root, rows):
     for cond, result in report["conditions"].items():
         lines.extend(["", f"## {cond}", ""])
         for sig, row in result["signals"].items():
-            lines.append(f"- {sig} 기준 {row['n_fit']} / 검증 {row['n_check']}세션 · {row['status']}")
+            lines.append(f"- {sig} 기준 측정 {row['n_fit']}, 검증 측정 {row['n_check']}, "
+                         f"검증 짝비교 가능 {row['n_check_paired']}, 짝비교 후 전부 보류 "
+                         f"{row['n_check_all_abstained']}세션 · {row['status']}")
         for k, title in (("mean_session_segment_rate", "세션별 구간 오탐 비율의 평균"),
-                         ("any_rare_session_rate", "한 구간 이상 드문 세션 비율")):
+                         ("any_rare_session_rate", "기존 조건별 측정 최소치 기준 세션 비율"),
+                         ("diagnostic_session_rate", "진단용 합산 세션 오탐률"),
+                         ("publication_session_rate", "공개 차단용 후보 합산 세션 오탐률")):
             r = result[k]
+            if "signals" in r:
+                title += " (포함 신호 " + (", ".join(r["signals"]) or "없음") + ")"
             interval = r["wilson95"]
             ci = f"{interval[0]:.1%}–{interval[1]:.1%}" if interval else "계산 불가"
-            lines.append(f"- {title} {r['numerator']:g}/{r['denominator']} · Wilson 95% {ci} · 결측 {r['missing']}")
+            estimate = f"{r['estimate']:.1%}" if r["estimate"] is not None else "계산 불가"
+            lines.append(f"- {title} {r['numerator']:g}/{r['denominator']} ({estimate}) · "
+                         f"Wilson 95% {ci} · 결측 {r['missing']}")
     lines.extend(["", "구간 오탐 비율의 분자는 세션별 비율의 합이다. 이 지표의 Wilson 구간은",
                   "세션 수를 유효 표본 수로 대입한 근사치다. 한 구간 이상 드문 세션 비율은 이항 Wilson 구간이다."])
     (dest / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
