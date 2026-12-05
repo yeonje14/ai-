@@ -252,7 +252,16 @@ def rate(ratios, n_sessions):
     return dict(numerator=numerator, denominator=n, estimate=p, wilson95=ci, missing=n_sessions-n)
 
 
-def compute(fit, check):
+def union_session_rate(events_by_signal, signals, total):
+    """조건 내 신호들의 짝비교 세션을 합치며, 같은 세션은 한 번만 센다."""
+    sessions = {}
+    for signal in signals:
+        for session, rare in events_by_signal[signal].items():
+            sessions[session] = sessions.get(session, False) or rare
+    return dict(signals=signals, **rate(list(sessions.values()), total))
+
+
+def compute(fit, check, *, prefix_is_complete=True):
     weights = bootstrap_weights([v for v, _ in fit])
     output = {}
     labels = {}
@@ -299,6 +308,7 @@ def compute(fit, check):
     for condition, other in (run.CONDITIONS, run.CONDITIONS[::-1]):
         marginal[condition] = {}
         fractions, events = [], []
+        events_by_signal = {signal: {} for signal in SIGNALS}
         paired_counts = Counter()
         abstained_counts = Counter()
         for i, (_, values) in enumerate(check):
@@ -326,6 +336,8 @@ def compute(fit, check):
                         displays.append(display)
                         if signal in rate_signals:
                             flags[segment] = flags.get(segment, False) or display == "rare"
+                if displays:
+                    events_by_signal[signal][i] = "rare" in displays
                 paired_counts[signal] += paired
                 abstained_counts[signal] += bool(displays) and all(d == "abstained" for d in displays)
             if condition_labels:
@@ -333,19 +345,24 @@ def compute(fit, check):
             if flags:
                 fractions.append(sum(flags.values()) / len(flags))
                 events.append(any(flags.values()))
-        combined = rate(events, len(check))
+        candidates = [signal for signal in SIGNALS if prefix_is_complete
+                      and signal in rate_signals and paired_counts[signal] >= MIN_CHECK]
+        compared = [signal for signal in SIGNALS if events_by_signal[signal]]
+        diagnostic = union_session_rate(events_by_signal, compared, len(check))
+        blocking = union_session_rate(events_by_signal, candidates, len(check))
         output[condition].update(mean_session_segment_rate=rate(fractions, len(check)),
-                                 any_rare_session_rate=combined)
+                                 any_rare_session_rate=rate(events, len(check)),
+                                 diagnostic_session_rate=diagnostic,
+                                 publication_session_rate=blocking)
         for signal, row in output[condition]["signals"].items():
             row["n_check_paired"] = paired_counts[signal]
             row["n_check_all_abstained"] = abstained_counts[signal]
-            if row["status"] == "eligible":
-                if paired_counts[signal] < MIN_CHECK or output[other]["signals"][signal]["n_fit"] < MIN_FIT:
-                    row["status"] = "not_published"
-                elif combined["estimate"] > MAX_FPR:
-                    row["status"] = "release_blocked"
-                else:
-                    row["status"] = "published"
+            if signal not in candidates:
+                row["status"] = "not_published"
+            elif blocking["estimate"] > MAX_FPR:
+                row["status"] = "release_blocked"
+            else:
+                row["status"] = "published"
     original, compressed = run.CONDITIONS
     paired = sorted(marginal[original].keys() & marginal[compressed].keys())
     changes = [int(marginal[compressed][i]) - int(marginal[original][i]) for i in paired]
@@ -373,7 +390,7 @@ def generate(root, rows):
         stops[role]["sync_low_confidence"] = apply_sync_confidence(samples[role], tracks[role], confidence)
     wave_reference = apply_wave_reference(samples, waves, stops)
     version = {k: seal.get(k) for k in ("gate_version", "reservation_sha256", "runner_sha256", "preprocess_rule")}
-    version.update(seed=SEED, replicates=REPLICATES, conditions=run.CONDITIONS, rules="range-v2.3",
+    version.update(seed=SEED, replicates=REPLICATES, conditions=run.CONDITIONS, rules="range-v2.4",
                    waverep=wave_reference,
                    sync_confidence=confidence,
                    targets=run.TARGETS, window_sec=25, upper_percentile=BOUNDARY,
@@ -384,13 +401,10 @@ def generate(root, rows):
     mapping_status = "대응 미검증(보류)"
     if mapped:
         mapping_status = "일부 대응 미검증(보류)" if unverified else "프레임 PTS 대응"
+    complete = all(prefix_complete(stop) for stop in stops.values())
     report = dict(reference_version=version, stopping=stops, waverep_mapping=mapping_status,
-                  conditions=compute(samples["range_fit"], samples["range_check"]))
-    report["analysis_prefix_complete"] = all(prefix_complete(stop) for stop in stops.values())
-    if not report["analysis_prefix_complete"]:
-        for condition in report["conditions"].values():
-            for row in condition["signals"].values():
-                row["status"] = "not_published"
+                  analysis_prefix_complete=complete,
+                  conditions=compute(samples["range_fit"], samples["range_check"], prefix_is_complete=complete))
     dest = root / "stats"
     run.write_json(dest / "stats.json", report)
     lines = ["# 25초 구간 기준 검증", "", f"Gate {version['gate_version']} · 시드 {SEED}",
@@ -408,11 +422,17 @@ def generate(root, rows):
                          f"검증 짝비교 가능 {row['n_check_paired']}, 짝비교 후 전부 보류 "
                          f"{row['n_check_all_abstained']}세션 · {row['status']}")
         for k, title in (("mean_session_segment_rate", "세션별 구간 오탐 비율의 평균"),
-                         ("any_rare_session_rate", "한 구간 이상 드문 세션 비율")):
+                         ("any_rare_session_rate", "기존 조건별 측정 최소치 기준 세션 비율"),
+                         ("diagnostic_session_rate", "진단용 합산 세션 오탐률"),
+                         ("publication_session_rate", "공개 차단용 후보 합산 세션 오탐률")):
             r = result[k]
+            if "signals" in r:
+                title += " (포함 신호 " + (", ".join(r["signals"]) or "없음") + ")"
             interval = r["wilson95"]
             ci = f"{interval[0]:.1%}–{interval[1]:.1%}" if interval else "계산 불가"
-            lines.append(f"- {title} {r['numerator']:g}/{r['denominator']} · Wilson 95% {ci} · 결측 {r['missing']}")
+            estimate = f"{r['estimate']:.1%}" if r["estimate"] is not None else "계산 불가"
+            lines.append(f"- {title} {r['numerator']:g}/{r['denominator']} ({estimate}) · "
+                         f"Wilson 95% {ci} · 결측 {r['missing']}")
     lines.extend(["", "구간 오탐 비율의 분자는 세션별 비율의 합이다. 이 지표의 Wilson 구간은",
                   "세션 수를 유효 표본 수로 대입한 근사치다. 한 구간 이상 드문 세션 비율은 이항 Wilson 구간이다."])
     (dest / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
