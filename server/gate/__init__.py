@@ -15,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+from server.media_timeline import TimelineError, read_video_timeline
 from server.gate.types import (
     MEDIA_UNREADABLE,
     GateConfig,
@@ -42,7 +43,11 @@ def run_gate(
     if not path.is_file():
         return GateResult(media=None, reason_code=MEDIA_UNREADABLE)
 
-    media = probe.probe(path, config.subprocess_timeout_sec)
+    try:
+        timeline = read_video_timeline(path, config.subprocess_timeout_sec)
+    except TimelineError:
+        return GateResult(media=None, reason_code=MEDIA_UNREADABLE)
+    media = probe.probe(path, config.subprocess_timeout_sec, timeline=timeline)
     if media is None:
         return GateResult(media=None, reason_code=MEDIA_UNREADABLE)
 
@@ -51,7 +56,7 @@ def run_gate(
         return segments.build_result(media, None, [], config)
 
     try:
-        speech = vad.detect_speech(path, config)
+        speech = vad.detect_speech(path, config, duration_sec=media.duration_sec)
     except vad.AudioDecodeError:
         return GateResult(media=media, reason_code=MEDIA_UNREADABLE)
     if not speech:
@@ -66,9 +71,13 @@ def run_gate(
             face_model_path = faces.resolve_face_model(*where)
         if landmark_model_path is None:
             landmark_model_path = faces.resolve_landmark_model(*where)
-    frames = faces.detect_faces(path, media, Path(face_model_path), config)
-    frames = segments.assign_tracks(frames, config)
-    samples = mouth.measure_mouth(path, media, Path(landmark_model_path), config, within=speech)
+    try:
+        frames = faces.detect_faces(path, media, Path(face_model_path), config, timeline=timeline)
+        frames = segments.assign_tracks(frames, config)
+        samples = mouth.measure_mouth(path, media, Path(landmark_model_path), config, within=speech,
+                                     timeline=timeline)
+    except TimelineError:
+        return GateResult(media=media, reason_code=MEDIA_UNREADABLE)
     return segments.build_result(
         media, speech, frames, config,
         mouth_active=mouth_activity.active_intervals(samples, config),

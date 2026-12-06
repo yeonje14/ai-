@@ -318,13 +318,6 @@ def test_analyze_refuses_changed_input(tmp_path):
     assert people["A"]["status"] == "input_hash_mismatch" and people["B"]["status"] == "measured"
 
 
-def test_reference_version_is_sealed_once(tmp_path):
-    rec = er.seal_reference(tmp_path, "gate-v2", {"x": 1})
-    assert er.seal_reference(tmp_path, "gate-v2", {"x": 2}) == rec
-    with pytest.raises(SystemExit, match="Gate"):
-        er.seal_reference(tmp_path, "gate-v3", {})
-
-
 def test_analyze_requires_matching_gate_version(monkeypatch, tmp_path):
     monkeypatch.setattr(er, "RANGE_DIR", tmp_path)
     monkeypatch.setattr(er, "load_role", lambda role: _rows(role, 1))

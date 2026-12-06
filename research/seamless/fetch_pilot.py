@@ -54,7 +54,7 @@ RANGE_LISTS = {
     "range_check": (RESERVATION_DIR / "range_check_v2.csv",
                     "ad9d69f7c927a5dcc0abe3fc9a924df1b4ffeef45d4f67864eb9cbbbb8b33a7f"),
 }
-RANGE_DIR = SEAMLESS / "range_v2"
+RANGE_DIR = SEAMLESS / "range_v3"
 ALLOWED_LABEL = "naturalistic"
 ALLOWED_SPLIT = "train"
 

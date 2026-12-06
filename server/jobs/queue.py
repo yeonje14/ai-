@@ -196,9 +196,8 @@ class JobQueue:
         self, worker_id: str, lease_seconds: float, max_attempts: int,
         cleanup: Optional[Callable[[str], None]] = None,
     ) -> Optional[Job]:
-        now = time.time()
         with self._tx() as conn:
-            self._recover_expired(conn, now, max_attempts, cleanup)
+            self._recover_expired(conn, time.time(), max_attempts, cleanup)
             busy = conn.execute(
                 "SELECT 1 FROM jobs WHERE job_status = 'processing' LIMIT 1"
             ).fetchone()
@@ -210,6 +209,7 @@ class JobQueue:
             ).fetchone()
             if row is None:
                 return None
+            now = time.time()
             conn.execute(
                 "UPDATE jobs SET job_status = 'processing', stage = NULL,"
                 " completed_stages = '[]', attempts = attempts + 1,"

@@ -142,7 +142,7 @@ def fake(tmp_path):
 
 OK_BODY = """
 frames = [{"index": i, "time_sec": i / 30, "logit": float(i) - 1.0} for i in range(3)]
-json.dump({"status": "completed", "reason_code": None, "frames": frames,
+json.dump({"schema_version": 2, "status": "completed", "reason_code": None, "frames": frames,
            "echo": req, "memory": {"max_rss_bytes": 1}}, open(o.output, "w"))
 """
 

@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 
+from server.media_timeline import FrameTimeline, decoded_frames, read_video_timeline
 from server.gate.types import Face, FrameFaces, GateConfig, MediaInfo
 
 _SHARPNESS_SIZE = 256
@@ -42,7 +44,8 @@ def resolve_landmark_model(model_dir: Path, models_config_path: Path) -> Path:
 
 
 def detect_faces(
-    path: Path, media: MediaInfo, model_path: Path, config: GateConfig
+    path: Path, media: MediaInfo, model_path: Path, config: GateConfig,
+    *, timeline: FrameTimeline | None = None,
 ) -> list[FrameFaces]:
     """face_sample_fps 간격의 표본 프레임에서 얼굴을 검출한다. track_id는 붙이지 않는다."""
     import cv2
@@ -55,21 +58,14 @@ def detect_faces(
         running_mode=vision.RunningMode.IMAGE,
         min_detection_confidence=config.min_detection_confidence,
     )
-    stride = max(1, round(media.fps / config.face_sample_fps))
+    timeline = timeline or read_video_timeline(path, config.subprocess_timeout_sec)
+    end = timeline.duration_sec or math.nextafter(timeline.times[-1], math.inf)
+    indices = timeline.select([(0, end)], config.face_sample_fps)
     out: list[FrameFaces] = []
-    cap = cv2.VideoCapture(str(path))
+    cap = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
     try:
         with vision.FaceDetector.create_from_options(options) as detector:
-            index = 0
-            while True:
-                if index % stride != 0:
-                    if not cap.grab():
-                        break
-                    index += 1
-                    continue
-                ok, frame = cap.read()
-                if not ok:
-                    break
+            for _, t, frame in decoded_frames(cap, timeline, indices):
                 rgb = np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
                 gray = None
@@ -88,8 +84,7 @@ def detect_faces(
                             sharpness=_sharpness(cv2, gray, box),
                         )
                     )
-                out.append(FrameFaces(t=round(index / media.fps, 3), faces=tuple(faces)))
-                index += 1
+                out.append(FrameFaces(t=t, faces=tuple(faces)))
     finally:
         cap.release()
     return out

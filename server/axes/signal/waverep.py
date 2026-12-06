@@ -32,7 +32,7 @@ ALLOWED_DEVICES = ("cpu", "mps")
 TIME_BIN = "/usr/bin/time"
 REQUEST_NAME = "waverep_request.json"
 RESULT_NAME = "waverep_result.json"
-MODEL_VERSION = "waverep-dinov2-G4"
+MODEL_VERSION = "waverep-dinov2-G4-pts-v1"
 
 # axes.*.status (docs/DESIGN.md §10)
 COMPLETED = "completed"
@@ -205,9 +205,16 @@ def _parse_result(raw: Any) -> dict[str, Any]:
     frames = raw.get("frames")
     if not isinstance(frames, list) or not frames:
         raise ValueError("completed인데 frames가 비어 있음")
+    if raw.get("schema_version") != 2:
+        raise ValueError("unverified frame timeline")
+    previous_index, previous_pts = -1, -1.0
     for f in frames:
-        if not isinstance(f, dict) or not isinstance(f.get("index"), int):
+        if not isinstance(f, dict) or type(f.get("index")) is not int or f["index"] <= previous_index:
             raise ValueError("frame index 형식 오류")
+        pts = f.get("time_sec")
+        if type(pts) not in (int, float) or not math.isfinite(pts) or pts < 0 or pts <= previous_pts:
+            raise ValueError("frame timestamp 형식 오류")
+        previous_index, previous_pts = f["index"], pts
         logit = f.get("logit")
         if isinstance(logit, bool) or not isinstance(logit, (int, float)) or not math.isfinite(logit):
             raise ValueError("logit이 유한한 숫자가 아님")

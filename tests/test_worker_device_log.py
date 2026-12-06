@@ -143,7 +143,7 @@ def test_probe_or_record_failure_does_not_fail_job(queue, registry, settings, ax
         raise RuntimeError("probe broke")
 
     def broken_save(*a, **k):
-        raise sqlite3.OperationalError("database is locked")
+        raise ValueError("diagnostic record unavailable")
 
     monkeypatch.setattr(worker, "thermal_state", broken_probe)
     monkeypatch.setattr(queue, "save_run_info", broken_save)

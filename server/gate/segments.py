@@ -159,14 +159,14 @@ def _split_by_activity(start: float, end: float, active: Sequence[Interval]):
 
 
 def _runs_in_interval(a, b, frames, main_min_h, config):
-    """음성 구간 [a, b] 안의 표본을 상태별 연속 구간으로 묶는다.
+    """음성 구간 [a, b) 안의 표본을 상태별 연속 구간으로 묶는다.
 
     상태: 얼굴 없음 / 주된 얼굴 하나(track_id) / 주된 얼굴 여럿.
     돌려주는 값: (start, end, state, 그 구간의 주된 얼굴 목록)
     """
     samples = []  # (t, state, face 또는 None)
     for frame in frames:
-        if frame.t < a or frame.t > b:
+        if not a <= frame.t < b:
             continue
         main = [f for f in frame.faces if f.h >= main_min_h]
         if not main:

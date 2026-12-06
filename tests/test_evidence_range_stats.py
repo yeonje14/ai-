@@ -4,6 +4,7 @@ import pytest
 from scripts import evidence_range_stats as stats
 
 run = stats.run
+LEGACY_SYNC = "syncnet-python-0.2.3-ab819ba-frame-alignment-v2"
 
 
 def sessions(numbers, duplicate=False):
@@ -71,7 +72,7 @@ def test_paired_display_and_session_weight():
 def test_files_and_stop(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "TARGETS", dict(range_fit=1, range_check=1))
     rows = {role: [dict(order=i, vendor="V00") for i in range(2)] for role in run.ROLES}
-    run.write_json(tmp_path / "reference_version.json", dict(gate_version="synthetic",
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version="gate-v2",
                    targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
     for role in run.ROLES:
         for i in range(2):
@@ -80,7 +81,7 @@ def test_files_and_stop(tmp_path, monkeypatch):
                            people={"A": {"status": "measured"}})))
             segment = dict(start_sec=1, end_sec=2)
             result = dict(gate=dict(eligible_segments=[segment]), axes={"alignment": dict(
-                model_version=stats.MODEL_VERSION, device_used="cpu")}, axis_raw=dict(
+                model_version=LEGACY_SYNC, device_used="cpu")}, axis_raw=dict(
                 syncnet=dict(status="completed", device_used="cpu", offset_fps=25, segments=[dict(**segment, status="completed",
                              tracks=[dict(offset_frames=-3, lse_c=2+i), dict(offset_frames=1, lse_c=2+i)])]),
                 waverep=dict(frames=[dict(index=30, logit=5)], sampling=dict(sample_fps=1))))
@@ -114,7 +115,7 @@ def test_corrupt_prefix_excludes_results_beyond_gap(tmp_path):
     for i in (0, 2):
         directory = run.session_dir(tmp_path, "range_fit", i)
         run.write_json(directory / "state.json", {"analyze": {"status": run.SKIPPED}})
-    samples, _, _, stop = stats.read_sessions(tmp_path, "range_fit", rows)
+    samples, _, _, stop = stats.read_sessions(tmp_path, "range_fit", rows, "gate-v2")
     assert len(samples) == 1 and stop["passed"] == 0
     assert stop["excluded_after_stop_orders"] == [2]
 
@@ -136,21 +137,18 @@ def test_wave_frame_times_and_legacy():
     assert stats.wave_measurements(result, stats.gate_bounds(result)) == {}
 
 
-def test_wave_summary_uses_decoded_index_and_clip_origin(monkeypatch, tmp_path):
+def test_wave_summary_uses_selected_frame_pts_for_statistics():
     from scripts import seamless_first_pair as pair
 
-    raw = dict(status="completed", video={"frame_count": 4}, model={"device_used": "mps"},
-               frames=[dict(index=2, time_sec=0.2, logit=-1.25)])
-    monkeypatch.setattr(pair, "_frame_pts", lambda src, n: [3, 3.09, 3.21, 3.29])
-    summary = pair._summ_waverep(raw, tmp_path / "synthetic")
+    raw = dict(status="completed", video={"frame_count": 4, "first_frame_pts_sec": 3},
+               model={"device_used": "mps"}, frames=[dict(index=2, time_sec=0.21, logit=-1.25)])
+    summary = pair._summ_waverep(raw)
     assert summary["device_used"] == "mps"
     assert summary["first_frame_pts_sec"] == 3
     assert summary["frames"] == [dict(index=2, clip_pts_sec=0.21, logit=-1.25)]
-    monkeypatch.setattr(pair, "_frame_pts", lambda src, n: [])
-    assert "clip_pts_sec" not in pair._summ_waverep(raw, tmp_path / "synthetic")["frames"][0]
 
 
-def synthetic_result(tracks, *, device="cpu", model=stats.MODEL_VERSION):
+def synthetic_result(tracks, *, device="cpu", model=LEGACY_SYNC):
     bounds = dict(start_sec=1, end_sec=3)
     def segment(start, end, status, pairs):
         return dict(start_sec=start, end_sec=end, status=status,
@@ -165,9 +163,9 @@ def synthetic_result(tracks, *, device="cpu", model=stats.MODEL_VERSION):
                     waverep=dict(status="completed", device_used="cpu", frames=[dict(clip_pts_sec=1, logit=4)])))
 
 
-def synthetic_report(tmp_path, fit_people, other):
+def synthetic_report(tmp_path, fit_people, other, gate_version="gate-v2"):
     rows = {role: [dict(order=0, vendor="V00")] for role in run.ROLES}
-    run.write_json(tmp_path / "reference_version.json", dict(gate_version="synthetic",
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version=gate_version,
                    targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
     for role in run.ROLES:
         directory = run.session_dir(tmp_path, role, 0)
@@ -190,7 +188,7 @@ def test_fit_only_track_percentile_then_segment_median(tmp_path):
         check = synthetic_result([(14, 1), (-4, 2), (8, extreme)])
         report = synthetic_report(tmp_path, fit, check)
         reference = report["reference_version"]["sync_confidence"]
-        assert reference == dict(model_version=stats.MODEL_VERSION, device="cpu", source_role="range_fit",
+        assert reference == dict(model_version=LEGACY_SYNC, device="cpu", source_role="range_fit",
                                  source_condition="original", percentile=2.5, interpolation="linear",
                                  successful_tracks=3, min_lse_c=2)
         assert report["conditions"]["original"]["signals"]["syncnet"]["session_maxima"] == [4/25]
@@ -227,7 +225,7 @@ def test_missing_sync_preserves_wave(tmp_path, case):
 
 def test_incomplete_fit_with_valid_track_has_no_lower_bound():
     track = stats.SyncTrack(0, "original", ("A", 1, 3), "cpu", -14, 5)
-    confidence = stats.fit_sync_confidence([track], dict(passed=1, target=2, processed=1, reserved=3))
+    confidence = stats.fit_sync_confidence([track], dict(passed=1, target=2, processed=1, reserved=3), LEGACY_SYNC)
     assert confidence["successful_tracks"] == 1
     assert confidence["min_lse_c"] is None
 
@@ -235,19 +233,19 @@ def test_incomplete_fit_with_valid_track_has_no_lower_bound():
 def test_recorded_metadata_and_nonfinite_tracks():
     result = synthetic_result([(14, float("nan")), (-14, float("inf")), (-14, 3)])
     gate = stats.gate_bounds(result)
-    assert list(stats.sync_tracks(result, gate)) == [((1, 3), "cpu", -14, 3)]
+    assert list(stats.sync_tracks(result, gate, LEGACY_SYNC)) == [((1, 3), "cpu", -14, 3)]
     result["axes"]["alignment"]["device_used"] = "mps"
-    assert list(stats.sync_tracks(result, gate)) == []
+    assert list(stats.sync_tracks(result, gate, LEGACY_SYNC)) == []
     result["axes"]["alignment"].pop("model_version")
     result["axes"]["alignment"]["device_used"] = "cpu"
-    assert list(stats.sync_tracks(result, gate)) == []
+    assert list(stats.sync_tracks(result, gate, LEGACY_SYNC)) == []
 
 
 @pytest.mark.parametrize("unpaired", ["waverep", "syncnet"])
 @pytest.mark.parametrize("n_pairs", [0, 29])
 def test_publication_requires_own_pairs(tmp_path, unpaired, n_pairs):
     rows = {}
-    run.write_json(tmp_path / "reference_version.json", dict(gate_version="synthetic",
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version="gate-v2",
                    targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
     for role, count in [("range_fit", 50), ("range_check", 30)]:
         rows[role] = [dict(order=i, vendor="V00") for i in range(count)]
@@ -291,8 +289,7 @@ def test_publication_requires_own_pairs(tmp_path, unpaired, n_pairs):
         assert (blocking["numerator"], blocking["denominator"]) == (0, 30)
         assert blocking["signals"] == [s for s in stats.SIGNALS if s != unpaired]
         assert blocking["wilson95"] == pytest.approx(stats.rate([False]*30, 30)["wilson95"])
-    summary = (tmp_path / "stats/summary.md").read_text()
-    assert "진단용" in summary and "공개 차단용" in summary
+        assert_saved_summary(tmp_path, cond, report["conditions"][cond])
 
 
 @pytest.mark.parametrize("n", [0, 1, 29, 30])
@@ -370,3 +367,108 @@ def test_only_subminimum_signal_in_extra_session():
     assert (diag["numerator"], diag["denominator"]) == (1, 31)
     assert (block["numerator"], block["denominator"]) == (0, 30)
     assert result["any_rare_session_rate"]["denominator"] == 30  # 기존 지표
+
+@pytest.mark.parametrize("stamp", [None, "gate-v2", "gate-v3"])
+def test_new_reference_reads_only_its_measured_gate(tmp_path, stamp):
+    value = synthetic_result([(2, 5)])
+    value["axes"]["signal"]["model_version"] = "waverep-dinov2-G4-pts-v1"
+    value["axes"]["alignment"]["model_version"] = "syncnet-python-0.2.3-ab819ba-frame-alignment-v3"
+    if stamp:
+        value["measurement_gate_version"] = stamp
+    report = synthetic_report(tmp_path, {"A": value}, value, gate_version="gate-v3")
+    ref = report["reference_version"]
+    assert ref["sync_confidence"]["min_lse_c"] == (5 if stamp == "gate-v3" else None)
+    assert bool(ref["waverep"]) == (stamp == "gate-v3")
+    for result in report["conditions"].values():
+        assert all(row["status"] == "not_published" for row in result["signals"].values())
+
+
+def test_unknown_reference_cannot_publish(tmp_path):
+    value = synthetic_result([(2, 5)])
+    with pytest.raises(ValueError, match="Gate"):
+        synthetic_report(tmp_path, {"A": value}, value, gate_version="unknown")
+
+
+def assert_saved_summary(root, condition, result):
+    body = (root / "stats/summary.md").read_text().split(f"## {condition}\n")[1].split("\n## ")[0]
+    for signal, row in result["signals"].items():
+        assert (f"{signal} 기준 측정 {row['n_fit']}, 검증 측정 {row['n_check']}, "
+                f"검증 짝비교 가능 {row['n_check_paired']}, 짝비교 후 전부 보류 "
+                f"{row['n_check_all_abstained']}세션 · {row['status']}") in body
+    for key, title in (("diagnostic_session_rate", "진단용 합산 세션 오탐률"),
+                       ("publication_session_rate", "공개 차단용 후보 합산 세션 오탐률")):
+        rate = result[key]
+        n, d = int(rate["numerator"]), rate["denominator"]
+        ci = rate["wilson95"]
+        estimate, interval = "계산 불가", "계산 불가"
+        if d:
+            assert rate["estimate"] == n / d
+            assert ci == pytest.approx(stats.rate([True] * n + [False] * (d - n), d)["wilson95"])
+            estimate = f"{n/d:.1%}"
+            interval = f"{ci[0]:.1%}–{ci[1]:.1%}"
+        else:
+            assert ci is None and rate["estimate"] is None
+        signals = ", ".join(rate["signals"]) or "없음"
+        assert (f"{title} (포함 신호 {signals}) {n}/{d} ({estimate}) · "
+                f"Wilson 95% {interval} · 결측 {rate['missing']}") in body
+
+
+@pytest.mark.parametrize("case,n_check,diagnostic,blocking,status", [
+    ("same", 30, (1, 30), (1, 30), ("published", "published")),
+    ("different", 30, (2, 30), (2, 30), ("release_blocked", "release_blocked")),
+    ("different", 40, (2, 40), (2, 40), ("published", "published")),
+    ("subminimum_only", 31, (1, 31), (0, 30), ("published", "not_published")),
+    ("all_abstained", 30, (0, 30), (0, 30), ("published", "published")),
+    ("no_candidate", 29, (0, 29), (0, 0), ("not_published", "not_published")),
+])
+def test_persisted_publication_union(tmp_path, case, n_check, diagnostic, blocking, status):
+    rows = {}
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version="gate-v2",
+                   targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
+    for role, count in (("range_fit", 50), ("range_check", n_check)):
+        rows[role] = [dict(order=i, vendor="V00") for i in range(count)]
+        for i in range(count):
+            directory = run.session_dir(tmp_path, role, i)
+            run.write_json(directory / "state.json", dict(analyze=dict(status=run.DONE, session_passed=True,
+                           people={"A": {"status": "measured"}})))
+            for cond in run.CONDITIONS:
+                result = synthetic_result([(2, 5)])
+                if role == "range_check":
+                    wave = result["axis_raw"]["waverep"]["frames"]
+                    sync = result["axis_raw"]["syncnet"]["segments"]
+                    if case in ("same", "different") and i == 0:
+                        wave[0]["logit"] = 9
+                    if ((case == "same" and i == 0) or (case == "different" and i == 1)
+                            or (case == "all_abstained" and cond != "original")):
+                        sync[0]["tracks"][0]["offset_frames"] = 9
+                    if case == "subminimum_only":
+                        if i == 30:
+                            wave.clear()
+                            sync[0]["tracks"][0]["offset_frames"] = 9
+                        else:
+                            sync.clear()
+                run.write_json(directory / "results" / f"A.{cond}.json", result)
+    stats.generate(tmp_path, rows)
+    report = run.read_json(tmp_path / "stats/stats.json")
+    for cond, result in report["conditions"].items():
+        assert tuple(result["signals"][s]["status"] for s in stats.SIGNALS) == status
+        for key, expected in (("diagnostic_session_rate", diagnostic), ("publication_session_rate", blocking)):
+            assert (result[key]["numerator"], result[key]["denominator"]) == expected
+        assert result["diagnostic_session_rate"]["signals"] == list(stats.SIGNALS)
+        assert result["publication_session_rate"]["signals"] == [
+            sig for sig, state in zip(stats.SIGNALS, status) if state != "not_published"]
+        if case == "all_abstained":
+            assert result["signals"]["syncnet"]["n_check_all_abstained"] == n_check
+        assert_saved_summary(tmp_path, cond, result)
+
+def test_current_gate_does_not_inherit_old_cut_confidence(tmp_path):
+    from server.axes.alignment.report import MODEL_VERSION
+
+    assert MODEL_VERSION == "syncnet-python-0.2.3-ab819ba-frame-alignment-v3"
+    value = synthetic_result([(2, 5)], model=LEGACY_SYNC)
+    value["measurement_gate_version"] = "gate-v3"
+    value["axes"]["signal"]["model_version"] = "waverep-dinov2-G4-pts-v1"
+    ref = synthetic_report(tmp_path, {"A": value}, value, gate_version="gate-v3")["reference_version"]
+    assert ref["sync_confidence"]["min_lse_c"] is None
+    assert ref["sync_confidence"]["successful_tracks"] == 0
+    assert ref["waverep"]["device"] == "cpu"

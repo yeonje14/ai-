@@ -38,6 +38,7 @@ from server.axes.signal import waverep
 from server.axes.signal.waverep import WaveRepConfig, run_waverep
 from server.config import Settings
 from server.gate import audio_track
+from server.gate.version import GATE_VERSION
 from server.gate.runner import run_gate_process
 from training import hygiene
 from training.datasets.manifest import ManifestError, Record, read_manifest, sha256_file
@@ -46,7 +47,6 @@ from training.evaluation.lock import DEFAULT_LOCK_PATH, load_lock
 SCHEMA_VERSION = 1
 AXES = ("gate", "waverep", "motionphys", "syncnet")
 MODEL_AXES = AXES[1:]
-GATE_VERSION = "gate-v2"  # Gate 설정(임시 임계값)이 바뀌면 올린다. 캐시 키에 들어간다
 CACHEABLE = ("completed", "insufficient_input", "unsupported_input", "out_of_distribution")
 
 
@@ -81,7 +81,7 @@ def feature_version(settings: dict) -> dict:
 
 def cache_key(file_hash: str, axis: str, settings: dict, segments) -> str:
     body = json.dumps({"file": file_hash, "axis": axis, "config": feature_version(settings)[axis],
-                       "segments": segments, "schema": SCHEMA_VERSION}, sort_keys=True)
+                       "gate_version": settings["gate"]["version"], "segments": segments, "schema": SCHEMA_VERSION}, sort_keys=True)
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
