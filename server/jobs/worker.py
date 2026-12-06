@@ -18,7 +18,7 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, TypeVar
 
 from server import fusion
 from server.axes import AxisContext, alignment, physics, signal as signal_axis
@@ -73,6 +73,30 @@ class _Cancelled(Exception):
 
 class _Timeout(Exception):
     pass
+
+
+class _StopWorker(Exception):
+    pass
+
+
+_T = TypeVar("_T")
+
+
+def _queue_call(
+    operation: Callable[..., _T], *args: Any, check_wait: Callable[[], None] | None = None,
+) -> _T:
+    """롤백된 큐 트랜잭션 한 개만 다시 실행한다. 호출 사이에는 DB 연결을 보유하지 않는다."""
+    while True:
+        try:
+            return operation(*args)
+        except sqlite3.OperationalError as exc:
+            # 확장 오류 코드의 하위 8비트가 기본 코드다.
+            primary_code = getattr(exc, "sqlite_errorcode", 0) & 0xff
+            if primary_code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            time.sleep(0.1)
+            if check_wait is not None:
+                check_wait()
 
 
 def _empty_coverage() -> dict[str, Any]:
@@ -271,6 +295,7 @@ def process(
     registry: AuthorizedMediaRegistry,
     settings: Settings,
     worker_id: str,
+    check_stop: Callable[[], None] | None = None,
 ) -> None:
     started = time.monotonic()
     # 적합 구간 길이를 모르는 동안의 제한. Gate가 끝나면 아래에서 다시 정한다.
@@ -283,16 +308,26 @@ def process(
     # 모델에는 서버가 발급한 analysis_id로 만든 작업 경로만 넘긴다.
     job_dir = settings.runtime_dir / job.analysis_id
 
-    def enter(stage: str) -> None:
+    def check_deadline() -> None:
         if time.monotonic() > deadline:
             raise _Timeout()
-        state = queue.advance_stage(
-            job.analysis_id, worker_id, stage, completed, settings.lease_seconds
+
+    def check_wait() -> None:
+        if check_stop is not None:
+            check_stop()
+        check_deadline()
+
+    def enter(stage: str) -> None:
+        check_deadline()
+        state = _queue_call(
+            queue.advance_stage, job.analysis_id, worker_id, stage, completed,
+            settings.lease_seconds, check_wait=check_wait,
         )
         if state == LEASE_LOST:
             raise _LeaseLost()
         if state == LEASE_CANCEL:
             raise _Cancelled()
+        check_deadline()
         log.info("job %s stage %s", job.analysis_id, stage)
         delay_end = time.monotonic() + settings.stub_stage_delay_seconds
         while time.monotonic() < delay_end:
@@ -304,15 +339,17 @@ def process(
 
     def heartbeat() -> bool:
         """긴 추론 중에 주기적으로 불린다. lease를 연장하고, 계속해도 되는지 돌려준다."""
-        if time.monotonic() > deadline:
-            interrupted.append(_Timeout())
-            return False
         try:
-            state = queue.heartbeat(job.analysis_id, worker_id, settings.lease_seconds)
-        except sqlite3.Error:
-            # 한 번의 실패로 추론을 버리지 않는다. 계속 실패하면 lease가 만료되어 다음 단계에서 멈춘다.
-            log.warning("job %s heartbeat failed", job.analysis_id)
-            return True
+            check_deadline()
+            state = _queue_call(
+                queue.heartbeat, job.analysis_id, worker_id, settings.lease_seconds,
+                check_wait=check_wait,
+            )
+            check_deadline()
+        except (sqlite3.Error, _StopWorker, _Timeout) as exc:
+            # 자식 프로세스를 먼저 거둔 뒤 같은 오류를 Worker에서 처리한다.
+            interrupted.append(exc)
+            return False
         if state == LEASE_LOST:
             interrupted.append(_LeaseLost())
             return False
@@ -479,6 +516,8 @@ def process(
     except _Timeout:
         terminal_status, failure_reason = "failed", "timeout"
         log.warning("job %s timed out", job.analysis_id)
+    except (sqlite3.Error, _StopWorker):
+        raise
     except Exception:
         log.error("job %s failed", job.analysis_id)
         terminal_status, failure_reason = "failed", "worker_error"
@@ -486,13 +525,13 @@ def process(
         # 종료 상태를 공개하기 전에 정리한다. 실패하면 processing으로 남겨 복구에서 재시도한다.
         remove_job_dir(settings.runtime_dir, job.analysis_id)
         if terminal_status == "finished":
-            queue.finish(job.analysis_id, worker_id, terminal_result, completed)
+            _queue_call(queue.finish, job.analysis_id, worker_id, terminal_result, completed, check_wait=check_stop)
         elif terminal_status == "queued":
-            queue.retry(job.analysis_id, worker_id)
+            _queue_call(queue.retry, job.analysis_id, worker_id, check_wait=check_stop)
         elif terminal_status == "cancelled":
-            queue.mark_cancelled(job.analysis_id, worker_id)
+            _queue_call(queue.mark_cancelled, job.analysis_id, worker_id, check_wait=check_stop)
         elif terminal_status == "failed":
-            queue.fail(job.analysis_id, worker_id, failure_reason)
+            _queue_call(queue.fail, job.analysis_id, worker_id, failure_reason, check_wait=check_stop)
 
 
 def run_once(
@@ -500,6 +539,7 @@ def run_once(
     registry: AuthorizedMediaRegistry,
     settings: Settings,
     worker_id: str,
+    check_stop: Callable[[], None] | None = None,
 ) -> bool:
     """작업 하나를 처리한다. 대기/다른 실행의 잠금/정리 실패로 처리하지 못하면 False."""
     with worker_lock(settings.runtime_dir) as acquired:
@@ -515,12 +555,13 @@ def run_once(
                         ids.append(path.name)
                 except ValueError:
                     continue
-            queue.clean_inactive(ids, cleanup)
-            job = queue.claim(worker_id, settings.lease_seconds, settings.max_attempts, cleanup)
+            _queue_call(queue.clean_inactive, ids, cleanup, check_wait=check_stop)
+            job = _queue_call(queue.claim, worker_id, settings.lease_seconds, settings.max_attempts,
+                              cleanup, check_wait=check_stop)
             if job is None:
                 return False
             log.info("job %s claimed (attempt %d)", job.analysis_id, job.attempts)
-            process(job, queue, registry, settings, worker_id)
+            process(job, queue, registry, settings, worker_id, check_stop)
         except OSError:
             log.error("runtime cleanup or access failed; retry after recovery")
             return False
@@ -536,10 +577,6 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     settings = Settings.from_env()
-    queue = JobQueue.open_registered(settings.db_path)
-    registry = AuthorizedMediaRegistry.from_file(
-        settings.authorized_media_path, settings.authorized_media_root
-    )
     worker_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
     stop = False
@@ -548,6 +585,10 @@ def main(argv: list[str] | None = None) -> int:
         nonlocal stop
         stop = True
 
+    def check_stop() -> None:
+        if stop:
+            raise _StopWorker()
+
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 
@@ -555,13 +596,20 @@ def main(argv: list[str] | None = None) -> int:
         log.warning(
             "DEV ONLY: manual segments are on; gate is bypassed and every result is partial/abstained"
         )
-    log.info("worker started")
-    while not stop:
-        worked = run_once(queue, registry, settings, worker_id)
-        if not worked:
-            if args.drain:
-                break
-            time.sleep(settings.poll_interval_seconds)
+    try:
+        queue = _queue_call(JobQueue.open_registered, settings.db_path, check_wait=check_stop)
+        registry = AuthorizedMediaRegistry.from_file(
+            settings.authorized_media_path, settings.authorized_media_root
+        )
+        log.info("worker started")
+        while not stop:
+            worked = run_once(queue, registry, settings, worker_id, check_stop)
+            if not worked:
+                if args.drain:
+                    break
+                time.sleep(settings.poll_interval_seconds)
+    except _StopWorker:
+        pass
     log.info("worker stopped")
     return 0
 
