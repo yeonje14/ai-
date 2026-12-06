@@ -71,6 +71,9 @@ def run_job(queue, registry, settings):
 
 
 def fake_gate(monkeypatch, result, delay=0.0):
+    # Gate 전후 제한 전환만 잰다. 빈 임시 입력의 ffprobe 기동 시간이
+    # 짧은 테스트 제한을 먼저 소진하지 않도록 이미 준비된 클립을 사용한다.
+    monkeypatch.setattr(worker.speech_window, "prepare_window", lambda path, *args, **kwargs: (path, None))
     def gate_run(*args, **kwargs):
         time.sleep(delay)
         return result
