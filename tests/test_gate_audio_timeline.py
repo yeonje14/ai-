@@ -134,3 +134,33 @@ def test_audio_only_download_keeps_audio_playback_clock(tmp_path):
            "-af", "adelay=64000", "-output_ts_offset", 7, "-c:a", "pcm_s16le", path)
     window = select_audio_window(path, 75, tmp_path, Settings(), lambda: True)
     assert (window.start_sec, window.end_sec) == pytest.approx((7, 67), abs=.04)
+
+
+def test_probe_shares_timeout_across_origin_and_last_gop(tmp_path, monkeypatch):
+    import json
+    import time
+    from types import SimpleNamespace
+    from server.gate import probe
+
+    clock = [0.]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    metadata = {"format": {"start_time": "0", "duration": "90"}}
+    def header(*args, **kwargs):
+        clock[0] += 2
+        return SimpleNamespace(returncode=0, stdout=json.dumps(metadata))
+
+    budgets = []
+    def origin(path, timeout_sec):
+        budgets.append(timeout_sec)
+        clock[0] += 2
+        return 0
+
+    def tail(path, timeout_sec, *, interval):
+        budgets.append(timeout_sec)
+        raise ValueError("unreadable tail")
+
+    monkeypatch.setattr(probe.subprocess, "run", header)
+    monkeypatch.setattr(probe, "read_video_origin", origin)
+    monkeypatch.setattr(probe, "read_video_timeline", tail)
+    assert probe.probe(tmp_path / "video.mkv", 5) is None
+    assert budgets == [3, 1]

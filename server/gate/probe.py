@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import time
 from fractions import Fraction
 from pathlib import Path
 from typing import Optional
@@ -15,6 +16,7 @@ from server.media_timeline import FrameTimeline, read_video_origin, read_video_t
 
 def probe(path: Path, timeout_sec: float = 120.0, *, timeline: FrameTimeline | None = None) -> Optional[MediaInfo]:
     """읽을 수 없거나 영상 스트림이 없으면 None."""
+    deadline = time.monotonic() + timeout_sec
     cmd = [
         "ffprobe", "-v", "error",
         "-show_entries",
@@ -34,11 +36,11 @@ def probe(path: Path, timeout_sec: float = 120.0, *, timeline: FrameTimeline | N
         if timeline is None:
             # 등록 원본은 길 수 있다. 시작 프레임과 마지막 키프레임부터 EOF까지만 확인한다.
             meta = data["format"]
-            origin = read_video_origin(path, timeout_sec)
+            origin = read_video_origin(path, max(0, deadline - time.monotonic()))
             if origin is None:
                 return None
             seek = max(origin, float(meta.get("start_time") or 0) + float(meta["duration"]) - 1)
-            tail = read_video_timeline(path, timeout_sec, interval=f"{seek:.6f}%")
+            tail = read_video_timeline(path, max(0, deadline - time.monotonic()), interval=f"{seek:.6f}%")
         else:
             origin, tail = timeline.first_pts_sec, timeline
         if tail.duration_sec is not None:
