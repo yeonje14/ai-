@@ -23,6 +23,8 @@ BOUNDARY = 97.5
 MIN_FIT, MIN_CHECK = 50, 30
 MAX_FPR = 0.05
 SIGNALS = ("waverep", "syncnet")
+# 봉인된 측정 조합. 현재 설치 환경에서 옛 버전을 추정하지 않는다.
+WAVE_VERSION_BY_GATE = {"gate-v2": "waverep-dinov2-G4", "gate-v3": "waverep-dinov2-G4-pts-v1"}
 
 
 class SyncTrack(NamedTuple):
@@ -81,11 +83,11 @@ class WaveMeasurement(NamedTuple):
     segments: dict
 
 
-def recorded_wave_version(result):
+def recorded_wave_version(result, gate_version):
     axis = (result.get("axes") or {}).get("signal") or {}
     wave = result["axis_raw"]["waverep"]
     device = wave.get("device_used")
-    if (axis.get("model_version") == "waverep-dinov2-G4" and axis.get("status") == "completed"
+    if (axis.get("model_version") == WAVE_VERSION_BY_GATE[gate_version] and axis.get("status") == "completed"
             and device in ("cpu", "mps") and axis.get("device_used") == device):
         return axis["model_version"], device
     return None
@@ -108,7 +110,7 @@ def apply_wave_reference(samples, waves, stops):
     return dict(model_version=reference[0], device=reference[1]) if reference else None
 
 
-def read_sessions(root, role, rows):
+def read_sessions(root, role, rows, gate_version):
     sessions = []
     waves = []
     tracks = []
@@ -116,6 +118,7 @@ def read_sessions(root, role, rows):
     stopped = False
     warnings = []
     institutions = {}
+    excluded_versions = Counter()
     mapping = {"mapped": 0, "unverified": 0}
     gate_by_condition = {c: {"observed": 0, "passed": 0} for c in run.CONDITIONS}
     for row in rows:
@@ -139,6 +142,13 @@ def read_sessions(root, role, rows):
                     continue
                 for condition in run.CONDITIONS:
                     result = run.read_json(directory / "results" / f"{who}.{condition}.json")
+                    if not result:
+                        continue
+                    # v2는 개별 측정 파일에 Gate 도장을 추가하기 전의 유일한 버전이다.
+                    measured_gate = result.get("measurement_gate_version", "gate-v2")
+                    if measured_gate != gate_version:
+                        excluded_versions[condition] += 1
+                        continue
                     if isinstance(result.get("gate"), dict):
                         gate_flags[condition].append(run.gate_passed(result))
                     gate = gate_bounds(result)
@@ -148,7 +158,7 @@ def read_sessions(root, role, rows):
                         mapping["mapped" if wave_values else "unverified"] += 1
                     if wave_values:
                         waves.append(WaveMeasurement(len(sessions), condition, who,
-                                                     recorded_wave_version(result), wave_values))
+                                                     recorded_wave_version(result, gate_version), wave_values))
                     for bounds, device, offset, confidence in sync_tracks(result, gate):
                         tracks.append(SyncTrack(len(sessions), condition, (who, *bounds), device, offset, confidence))
         for condition, flags in gate_flags.items():
@@ -160,6 +170,7 @@ def read_sessions(root, role, rows):
         sessions.append((row["vendor"], values))
     return sessions, tracks, waves, dict(reserved=len(rows), processed=len(sessions), passed=passed,
                           target=run.TARGETS[role], waverep_mapping_counts=mapping, institutions=institutions, gate_by_condition=gate_by_condition,
+                          gate_version_excluded_people={c: excluded_versions[c] for c in run.CONDITIONS},
                           excluded_after_stop_orders=warnings)
 
 
@@ -380,11 +391,12 @@ def compute(fit, check, *, prefix_is_complete=True):
 def generate(root, rows):
     seal = run.read_json(root / "reference_version.json")
     hashes = {role: run.RANGE_LISTS[role][1] for role in run.ROLES}
-    if not seal.get("gate_version") or seal.get("reservation_sha256") != hashes or seal.get("targets") != run.TARGETS:
+    gate_version = seal.get("gate_version")
+    if gate_version not in WAVE_VERSION_BY_GATE or seal.get("reservation_sha256") != hashes or seal.get("targets") != run.TARGETS:
         raise ValueError("Gate 봉인·예약 해시·정지 규칙 확인 필요")
     samples, tracks, waves, stops = {}, {}, {}, {}
     for role in run.ROLES:
-        samples[role], tracks[role], waves[role], stops[role] = read_sessions(root, role, rows[role])
+        samples[role], tracks[role], waves[role], stops[role] = read_sessions(root, role, rows[role], gate_version)
     confidence = fit_sync_confidence(tracks["range_fit"], stops["range_fit"])
     for role in run.ROLES:
         stops[role]["sync_low_confidence"] = apply_sync_confidence(samples[role], tracks[role], confidence)

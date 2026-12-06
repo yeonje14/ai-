@@ -283,4 +283,4 @@ def test_mouth_unmeasurable_state_message_and_runner_accept():
 
 def test_gate_version_is_v2():
     from training.features import extract
-    assert extract.GATE_VERSION == "gate-v2"
+    assert extract.GATE_VERSION == "gate-v3"

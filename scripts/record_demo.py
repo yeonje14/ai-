@@ -13,6 +13,9 @@ import time
 from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from server.gate.version import GATE_VERSION
+
 DIRECTORY = ROOT / "app/assets/replay"
 LABELS = {key: f"본인 촬영 영상 {key.upper()}" for key in ("a", "b", "e")}
 STAGES = "validating access_check preprocessing waverep motionphys syncnet fusion finalizing".split()
@@ -111,7 +114,7 @@ def public_result(raw):
 
 def recording(name, sequence, result, commit):
     return {"schema": 1, "label": LABELS[name], "recorded": {"date": date.today().isoformat(),
-            "server_commit": commit, "gate_version": "gate-v2"}, "source": "real_run",
+            "server_commit": commit, "gate_version": GATE_VERSION}, "source": "real_run",
             "status_sequence": sequence, "result": result}
 
 
@@ -122,7 +125,7 @@ def validate(data):
     meta = data["recorded"]
     require(set(meta) == {"date", "server_commit", "gate_version"})
     date.fromisoformat(meta["date"])
-    require(meta["gate_version"] == "gate-v2" and re.fullmatch(r"[0-9a-f]{7,10}", meta["server_commit"]))
+    require(meta["gate_version"] in ("gate-v2", GATE_VERSION) and re.fullmatch(r"[0-9a-f]{7,10}", meta["server_commit"]))
     previous = 0
     seq = data["status_sequence"]
     require(isinstance(seq, list) and seq and seq[0]["after_sec"] == 0)

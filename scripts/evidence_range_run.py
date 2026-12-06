@@ -3,7 +3,7 @@
     conda activate trinity                     # 저장소 루트
     caffeinate -i python scripts/evidence_range_run.py fetch
     caffeinate -i python scripts/evidence_range_run.py fetch --retry-incomplete   # v2 보완 45+4세션
-    caffeinate -i python scripts/evidence_range_run.py analyze --gate-version gate-v2   # 12-03 Gate 결정 뒤
+    caffeinate -i python scripts/evidence_range_run.py analyze --gate-version gate-v3   # 새 기준 측정이 승인된 뒤
     python scripts/evidence_range_run.py status
 
 fetch   두 역할을 5:3(F F C F F C F C 반복)으로 번갈아, 역할 안 order 순서로 한 세션씩
@@ -22,7 +22,7 @@ analyze 확정된 Gate 버전에서만 돈다. 사람마다 원본 25초본과 �
 - 실패하면 원인 코드를 기록하고 다음 세션으로 넘어간다. 네트워크·DNS 실패는 다음 실행에서 다시 시도하고
   (세션당 3회까지), 연속 3세션이면 멈춘다.
 - 진행 로그는 한 줄(처리 수, 통과 수, 남은 디스크, 경과 시간)이다. 영상 내용·전사·URL은 남기지 않는다.
-- 결과는 data/research/seamless/range_v2/ (Git 제외).
+- 결과는 data/research/seamless/range_v3/ (Git 제외).
 """
 from __future__ import annotations
 
@@ -54,6 +54,8 @@ FILELIST = SEAMLESS / "src/seamless_interaction/assets/filelist.csv"
 _spec = importlib.util.spec_from_file_location("fetch_pilot", FETCH_SCRIPT)
 fetch_pilot = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fetch_pilot)
+
+from server.gate.version import GATE_VERSION
 
 RANGE_DIR = fetch_pilot.RANGE_DIR
 RANGE_LISTS = fetch_pilot.RANGE_LISTS
@@ -538,7 +540,7 @@ def analyze_one(root: Path, role: str, order: int, deps: AnalyzeDeps) -> dict:
         person["recompressed_gate_passed"] = gate_passed(results.get(RECOMPRESS_PROFILE))
         person["status"] = "measured"
         for cond, res in results.items():
-            write_json(sdir / "results" / f"{who}.{cond}.json", res)
+            write_json(sdir / "results" / f"{who}.{cond}.json", {**res, "measurement_gate_version": GATE_VERSION})
     analysis["session_passed"] = any(p.get("original_gate_passed") for p in analysis["people"].values())
     analysis.update({"status": DONE, "finished": time.time()})
     write_json(sdir / "state.json", state)
@@ -565,17 +567,37 @@ def analyze_counts(root: Path, role: str, rows) -> tuple[int, int, Optional[int]
     return processed, passed, None
 
 
-def seal_reference(root: Path, gate_version: str, extra: dict) -> dict:
-    """기준 버전 기록. 이미 있으면 같은 Gate 버전이어야 한다(다른 버전은 다른 기준으로 분리)."""
-    path = root / "reference_version.json"
-    rec = read_json(path)
-    if rec:
-        if rec["gate_version"] != gate_version:
-            raise SystemExit(f"기준 버전의 Gate가 {rec['gate_version']}이다. 다른 Gate는 다른 기준 폴더에서 돈다.")
-        return rec
-    rec = {"gate_version": gate_version, "sealed": time.strftime("%Y-%m-%dT%H:%M:%S"), **extra}
-    write_json(path, rec)
-    return rec
+def reference_conditions():
+    from training.emulator.profiles import PROFILES
+    return {
+        "gate_version": GATE_VERSION,
+        "reservation_sha256": {role: RANGE_LISTS[role][1] for role in ROLES},
+        "preprocess_rule": PREPROCESS_RULE, "recompress_profile": PROFILES[RECOMPRESS_PROFILE].to_dict(),
+        "targets": TARGETS, "runner_sha256": sha256_file(Path(__file__)),
+        "statistics": "plan 2026-11-27 v2: 세션별·신호별 최댓값, 세션 단위 부트스트랩, 단측 2.5%×2",
+    }
+
+
+def validate_resume(root, expected):
+    """재개는 모든 조건을 대조한다. 봉인 없는 과거 출력을 현재 값으로 복원하지 않는다."""
+    fetch = root / "fetch_reference.json"
+    analysis = root / "reference_version.json"
+    for path in (fetch, analysis):
+        if path.exists():
+            saved = read_json(path)
+            different = [k for k, v in expected.items() if saved.get(k) != v]
+            if different:
+                raise SystemExit(f"{path.name} 봉인 불일치·누락: {', '.join(different)}")
+    if analysis.exists() or not root.exists():
+        return
+    if not fetch.exists():
+        if any(p.name != ".runner.lock" for p in root.iterdir()):
+            raise SystemExit("reference_version 또는 fetch_reference 봉인 누락. 새 기준 폴더를 사용한다.")
+        return
+    if ((root / "analyze_summary.json").exists() or (root / "stats").exists()
+            or any(root.glob("range_*/*/results"))
+            or any(read_json(p).get("analyze") for p in root.glob("range_*/*/state.json"))):
+        raise SystemExit("측정 기록의 reference_version 봉인 누락")
 
 
 def run_analyze(root: Path, roles, rows_by_role: dict, deps: AnalyzeDeps, progress: Progress,
@@ -583,6 +605,11 @@ def run_analyze(root: Path, roles, rows_by_role: dict, deps: AnalyzeDeps, progre
     """반환: complete | low_disk | waiting_fetch."""
     for role in roles:
         rows = rows_by_role[role]
+        for row in rows:
+            directory = session_dir(root, role, int(row["order"]))
+            analysis = read_json(directory / "state.json").get("analyze") or {}
+            if analysis.get("status") in (DONE, SKIPPED):
+                cleanup_media(directory)
         while True:
             processed, passed, order = analyze_counts(root, role, rows)
             if passed >= targets[role] or order is None:
@@ -595,7 +622,6 @@ def run_analyze(root: Path, roles, rows_by_role: dict, deps: AnalyzeDeps, progre
                               deps.free_bytes())
                 break
             sdir = session_dir(root, role, order)
-            # 끝난 세션이 측정 전 지워지지 않은 경우(정리 중 꺼짐)도 여기서 정리된다
             fetch = read_json(sdir / "state.json").get("fetch") or {}
             if fetch.get("status") == FAILED:
                 state = read_json(sdir / "state.json")
@@ -674,20 +700,29 @@ def main(argv: list[str] | None = None) -> int:
     sub.choices["fetch"].add_argument("--max-sessions", type=int, default=None)
     sub.choices["analyze"].add_argument("--gate-version", required=True,
                                         help="12-03에 확정한 Gate 버전. 코드의 GATE_VERSION과 같아야 한다")
+    sub.choices["status"].add_argument("--reference-dir", type=Path, help="저장된 과거 기준의 읽기 전용 상태 조회")
     opt = ap.parse_args(argv)
 
     roles = ROLES if opt.role == "all" else (opt.role,)
     rows_by_role = {role: load_role(role) for role in roles}
     progress = Progress(RANGE_DIR / "run.log")
     if opt.cmd == "status":
-        print(json.dumps(status_report(RANGE_DIR, rows_by_role), ensure_ascii=False, indent=2))
+        print(json.dumps(status_report(opt.reference_dir or RANGE_DIR, rows_by_role), ensure_ascii=False, indent=2))
         return 0
+    if opt.cmd == "analyze" and opt.gate_version != GATE_VERSION:
+        raise SystemExit(f"--gate-version {opt.gate_version} != 코드의 GATE_VERSION {GATE_VERSION}")
+    expected = reference_conditions()
+    validate_resume(RANGE_DIR, expected)
     RANGE_DIR.mkdir(parents=True, exist_ok=True)
     with (RANGE_DIR / ".runner.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SystemExit("fetch 또는 analyze가 이미 실행 중이다")
+        validate_resume(RANGE_DIR, expected)
+        seal = RANGE_DIR / ("reference_version.json" if opt.cmd == "analyze" else "fetch_reference.json")
+        if not seal.exists():
+            write_json(seal, {**expected, "sealed": time.strftime("%Y-%m-%dT%H:%M:%S")})
         return run_command(opt, roles, rows_by_role, progress)
 
 
@@ -699,16 +734,6 @@ def run_command(opt, roles, rows_by_role, progress) -> int:
         why = run_fetch(RANGE_DIR, roles, rows_by_role, FetchDeps(), progress, min_free, opt.max_sessions,
                         opt.retry_incomplete)
     else:
-        from training.features.extract import GATE_VERSION
-        if opt.gate_version != GATE_VERSION:
-            raise SystemExit(f"--gate-version {opt.gate_version} != 코드의 GATE_VERSION {GATE_VERSION}")
-        from training.emulator.profiles import PROFILES
-        seal_reference(RANGE_DIR, GATE_VERSION, {
-            "reservation_sha256": {role: RANGE_LISTS[role][1] for role in ROLES},
-            "preprocess_rule": PREPROCESS_RULE, "recompress_profile": PROFILES[RECOMPRESS_PROFILE].to_dict(),
-            "targets": TARGETS, "runner_sha256": sha256_file(Path(__file__)),
-            "statistics": "plan 2026-11-27 v2: 세션별·신호별 최댓값, 세션 단위 부트스트랩, 단측 2.5%×2",
-        })
         why = run_analyze(RANGE_DIR, roles, rows_by_role, AnalyzeDeps(), progress, min_free)
     print(f"멈춘 이유: {why}", flush=True)
     return 0 if why == "complete" else 3

@@ -71,7 +71,7 @@ def test_paired_display_and_session_weight():
 def test_files_and_stop(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "TARGETS", dict(range_fit=1, range_check=1))
     rows = {role: [dict(order=i, vendor="V00") for i in range(2)] for role in run.ROLES}
-    run.write_json(tmp_path / "reference_version.json", dict(gate_version="synthetic",
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version="gate-v2",
                    targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
     for role in run.ROLES:
         for i in range(2):
@@ -114,7 +114,7 @@ def test_corrupt_prefix_excludes_results_beyond_gap(tmp_path):
     for i in (0, 2):
         directory = run.session_dir(tmp_path, "range_fit", i)
         run.write_json(directory / "state.json", {"analyze": {"status": run.SKIPPED}})
-    samples, _, _, stop = stats.read_sessions(tmp_path, "range_fit", rows)
+    samples, _, _, stop = stats.read_sessions(tmp_path, "range_fit", rows, "gate-v2")
     assert len(samples) == 1 and stop["passed"] == 0
     assert stop["excluded_after_stop_orders"] == [2]
 
@@ -165,9 +165,9 @@ def synthetic_result(tracks, *, device="cpu", model=stats.MODEL_VERSION):
                     waverep=dict(status="completed", device_used="cpu", frames=[dict(clip_pts_sec=1, logit=4)])))
 
 
-def synthetic_report(tmp_path, fit_people, other):
+def synthetic_report(tmp_path, fit_people, other, gate_version="gate-v2"):
     rows = {role: [dict(order=0, vendor="V00")] for role in run.ROLES}
-    run.write_json(tmp_path / "reference_version.json", dict(gate_version="synthetic",
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version=gate_version,
                    targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
     for role in run.ROLES:
         directory = run.session_dir(tmp_path, role, 0)
@@ -247,7 +247,7 @@ def test_recorded_metadata_and_nonfinite_tracks():
 @pytest.mark.parametrize("n_pairs", [0, 29])
 def test_publication_requires_own_pairs(tmp_path, unpaired, n_pairs):
     rows = {}
-    run.write_json(tmp_path / "reference_version.json", dict(gate_version="synthetic",
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version="gate-v2",
                    targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
     for role, count in [("range_fit", 50), ("range_check", 30)]:
         rows[role] = [dict(order=i, vendor="V00") for i in range(count)]
@@ -370,3 +370,22 @@ def test_only_subminimum_signal_in_extra_session():
     assert (diag["numerator"], diag["denominator"]) == (1, 31)
     assert (block["numerator"], block["denominator"]) == (0, 30)
     assert result["any_rare_session_rate"]["denominator"] == 30  # 기존 지표
+
+@pytest.mark.parametrize("stamp", [None, "gate-v2", "gate-v3"])
+def test_new_reference_reads_only_its_measured_gate(tmp_path, stamp):
+    value = synthetic_result([(2, 5)])
+    value["axes"]["signal"]["model_version"] = "waverep-dinov2-G4-pts-v1"
+    if stamp:
+        value["measurement_gate_version"] = stamp
+    report = synthetic_report(tmp_path, {"A": value}, value, gate_version="gate-v3")
+    ref = report["reference_version"]
+    assert ref["sync_confidence"]["min_lse_c"] == (5 if stamp == "gate-v3" else None)
+    assert bool(ref["waverep"]) == (stamp == "gate-v3")
+    for result in report["conditions"].values():
+        assert all(row["status"] == "not_published" for row in result["signals"].values())
+
+
+def test_unknown_reference_cannot_publish(tmp_path):
+    value = synthetic_result([(2, 5)])
+    with pytest.raises(ValueError, match="Gate"):
+        synthetic_report(tmp_path, {"A": value}, value, gate_version="unknown")
