@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import os
 import shutil
 import signal
@@ -123,10 +124,9 @@ def build_coverage(
     개발용 수동 구간에서는 적합 구간(eligible_*)을 알 수 없다.
     """
     coverage = _empty_coverage()
-    fps, frame_count = media_info.get("fps"), media_info.get("frame_count")
-    decoded_duration = None
-    if isinstance(fps, (int, float)) and isinstance(frame_count, int) and fps > 0 and frame_count > 0:
-        decoded_duration = frame_count / fps
+    decoded_duration = media_info.get("duration_sec")
+    if type(decoded_duration) not in (int, float) or not math.isfinite(decoded_duration) or decoded_duration <= 0:
+        decoded_duration = None
     if gate is not None:
         coverage.update(gate.coverage())
         coverage["analyzed_segments"] = []

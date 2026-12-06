@@ -29,15 +29,15 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DEMO_DIR = HERE / "upstream" / "demo"
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))
 
-from frame_sampling import select_frame_indices  # noqa: E402
+from server.media_timeline import TimelineError, decoded_frames, read_video_timeline  # noqa: E402
 
 # demo/main_avideo.py와 같은 값
 ARC = "vit_base_patch14_reg4_dinov2.lvd142m"
 CROPPING = 504
 ALLOWED_DEVICES = ("cpu", "mps")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class InferenceStop(Exception):
@@ -148,16 +148,15 @@ def run(request: dict) -> dict:
         device_used = "cpu"
     device = torch.device(device_used)
 
-    cap = cv2.VideoCapture(str(video))
+    cap = cv2.VideoCapture(str(video), cv2.CAP_FFMPEG)
     if not cap.isOpened():
         raise InferenceStop("error", "media_unreadable", "영상을 열 수 없음")
     try:
         video_fps = float(cap.get(cv2.CAP_PROP_FPS))
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        video_info = {"fps": video_fps, "frame_count": frame_count, "width": width, "height": height}
-        if video_fps <= 0 or frame_count <= 0 or width <= 0 or height <= 0:
+        video_info = {"fps": video_fps, "width": width, "height": height}
+        if not math.isfinite(video_fps) or video_fps <= 0 or width <= 0 or height <= 0:
             raise InferenceStop("error", "media_unreadable", "영상 정보(fps·프레임 수·크기)를 읽을 수 없음")
         if min(width, height) < CROPPING:
             # 원본 전처리는 리사이즈 없이 가운데 504×504만 자른다. 더 작은 입력은 확인하지 않았다.
@@ -166,7 +165,12 @@ def run(request: dict) -> dict:
             raise stop
 
         try:
-            indices = select_frame_indices(request["segments"], video_fps, frame_count, sample_fps)
+            timeline = read_video_timeline(video)
+            video_info.update(frame_count=len(timeline.times), first_frame_pts_sec=timeline.first_pts_sec,
+                              duration_sec=timeline.duration_sec)
+            indices = timeline.select(request["segments"], sample_fps)
+        except TimelineError as e:
+            raise InferenceStop("error", "media_unreadable") from e
         except ValueError as e:
             raise InferenceStop("error", "invalid_request", str(e)) from e
         if not indices:
@@ -182,8 +186,6 @@ def run(request: dict) -> dict:
         mem = MemoryTracker(torch, device_used == "mps")
         mem.sample()
 
-        wanted = set(indices)
-        last = indices[-1]
         frames: list[dict] = []
         decode_sec = 0.0
         inference_sec = 0.0
@@ -205,19 +207,13 @@ def run(request: dict) -> dict:
             for i, p in zip(batch_idx, preds):
                 if not math.isfinite(p):
                     raise InferenceStop("error", "non_finite_logit", f"프레임 {i}")
-                frames.append({"index": i, "time_sec": round(i / video_fps, 6), "logit": p})
+                frames.append({"index": i, "time_sec": timeline.times[i], "logit": p})
             batch_idx.clear()
             batch_dat.clear()
 
-        idx = 0
         t = time.perf_counter()
-        while idx <= last:
-            if not cap.grab():  # 고르지 않은 프레임은 디코딩만 하고 넘긴다
-                break
-            if idx in wanted:
-                ok, frame = cap.retrieve()
-                if not ok:
-                    break
+        try:
+            for idx, _, frame in decoded_frames(cap, timeline, indices):
                 image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 batch_dat.append(transform(image))
                 batch_idx.append(idx)
@@ -225,7 +221,8 @@ def run(request: dict) -> dict:
                     decode_sec += time.perf_counter() - t
                     flush()
                     t = time.perf_counter()
-            idx += 1
+        except TimelineError as e:
+            raise InferenceStop("error", "decode_incomplete") from e
         decode_sec += time.perf_counter() - t
         flush()
     finally:

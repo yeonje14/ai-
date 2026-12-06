@@ -38,8 +38,8 @@ req = json.load(open(o.request))
 # 30fps 300프레임(10초) 영상에서 프레임 4장을 계산한 것처럼 답한다.
 OK_BODY = """
 frames = [{"index": i * 15, "time_sec": i / 2, "logit": float(i) - 1.5} for i in range(4)]
-json.dump({"status": "completed", "reason_code": None, "frames": frames,
-           "video": {"fps": 30.0, "frame_count": 300, "width": 1920, "height": 1080},
+json.dump({"schema_version": 2, "status": "completed", "reason_code": None, "frames": frames,
+           "video": {"fps": 30.0, "frame_count": 300, "duration_sec": 10.0, "width": 1920, "height": 1080},
            "timing": {"total_sec": 0.1}, "model": {"device_used": "cpu"}}, open(o.output, "w"))
 """
 
@@ -420,14 +420,14 @@ def test_on_tick_exception_aborts_instead_of_raising(adapter):
 def test_coverage_unknown_values_are_null_not_zero():
     c = worker.build_coverage({}, ((0.0, 2.0),), True)
     assert c["video_duration_sec"] is None and c["analyzed_duration_sec"] is None
-    c = worker.build_coverage({"fps": 30.0, "frame_count": 300}, ((0.0, 2.0),), False)
+    c = worker.build_coverage({"fps": 30.0, "frame_count": 300, "duration_sec": 10.0}, ((0.0, 2.0),), False)
     assert c["video_duration_sec"] == 10.0
     assert c["analyzed_duration_sec"] is None and c["analyzed_segments"] == []
 
 
 def test_coverage_clips_to_duration_and_merges_overlaps():
     c = worker.build_coverage(
-        {"fps": 30.0, "frame_count": 300}, ((0.0, 2.0), (1.0, 3.0), (8.0, 20.0), (50.0, 60.0)), True
+        {"fps": 30.0, "frame_count": 300, "duration_sec": 10.0}, ((0.0, 2.0), (1.0, 3.0), (8.0, 20.0), (50.0, 60.0)), True
     )
     assert c["analyzed_segments"] == [{"start_sec": 0.0, "end_sec": 3.0}, {"start_sec": 8.0, "end_sec": 10.0}]
     assert c["analyzed_duration_sec"] == 5.0 and c["full_video_coverage"] == 0.5

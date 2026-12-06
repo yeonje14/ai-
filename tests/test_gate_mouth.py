@@ -238,8 +238,8 @@ def test_mostly_unmeasured_piece_is_mouth_unmeasurable():
 
 def test_half_measured_piece_stays_no_mouth_movement():
     samples = [MouthSample(round(i * 0.1, 3), 0.006 if i % 2 == 0 else None, BOX) for i in range(100)]
-    assert mouth_activity.measured_fraction(samples, 0.0, 9.9) == 0.5
-    result = segments.build_result(MEDIA, [(0.0, 9.9)], one_face_frames(), CONFIG,
+    assert mouth_activity.measured_fraction(samples, 0.0, 10.0) == 0.5
+    result = segments.build_result(MEDIA, [(0.0, 10.0)], one_face_frames(), CONFIG,
                                    mouth_active=[], mouth_samples=samples)
     assert result.reason_code == NO_MOUTH_MOVEMENT
 

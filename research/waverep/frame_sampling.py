@@ -3,8 +3,8 @@
 표준 라이브러리만 쓴다(torch, cv2를 import하지 않는다). trinity 환경의 pytest와
 research/waverep/.venv의 infer_frames.py가 같은 함수를 쓴다.
 
-프레임 i의 시각은 i / video_fps로 본다(고정 프레임률 가정). 가변 프레임률 영상에서
-이 시각이 실제 표시 시각과 맞는지는 확인하지 않았다.
+고정 FPS가 알려진 합성·연구 호출용이다. 실제 미디어 추론은 server.media_timeline에서
+디코딩 표시 순서의 PTS를 읽고 같은 FrameTimeline.select로 프레임을 고른다.
 """
 
 from __future__ import annotations
@@ -12,8 +12,7 @@ from __future__ import annotations
 import math
 from typing import Iterable, Optional, Sequence
 
-# 부동소수점 오차로 경계 프레임이 빠지거나 더 들어가지 않게 하는 여유
-_EPS = 1e-6
+from server.media_timeline import FrameTimeline
 
 
 def validate_segments(segments: Iterable[Sequence[float]]) -> list[tuple[float, float]]:
@@ -63,22 +62,5 @@ def select_frame_indices(
     if frame_count < 0:
         raise ValueError(f"frame_count는 0 이상이어야 한다: {frame_count!r}")
 
-    chosen: set[int] = set()
-    for start, end in segs:
-        # 구간에 들어가는 프레임 번호 범위 [first, stop)
-        first = math.ceil(start * video_fps - _EPS)
-        stop = min(math.ceil(end * video_fps - _EPS), frame_count)
-        if sample_fps is None:
-            chosen.update(range(first, stop))
-            continue
-        k = 0
-        while True:
-            t = start + k / sample_fps
-            if t >= end - _EPS:
-                break
-            idx = max(math.floor(t * video_fps + _EPS), first)
-            if idx >= stop:
-                break
-            chosen.add(idx)
-            k += 1
-    return sorted(chosen)
+    timeline = FrameTimeline(0.0, tuple(i / video_fps for i in range(frame_count)), frame_count / video_fps)
+    return timeline.select(segs, sample_fps)

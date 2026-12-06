@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 from typing import Optional, Sequence
 
+from server.media_timeline import FrameTimeline, decoded_frames, read_video_timeline
 from server.gate.types import GateConfig, MediaInfo, MouthSample
 
 # MediaPipe Face Mesh 특징점 번호
@@ -24,6 +25,7 @@ def measure_mouth(
     model_path: Path,
     config: GateConfig,
     within: Optional[Sequence[tuple[float, float]]] = None,
+    *, timeline: FrameTimeline | None = None,
 ) -> list[MouthSample]:
     """mouth_sample_fps 간격의 표본 프레임에서 가장 큰 얼굴의 입 벌림을 잰다.
 
@@ -41,30 +43,20 @@ def measure_mouth(
         num_faces=_MAX_FACES,
     )
     margin = config.mouth_max_reversal_gap_sec
-    stride = max(1, round(media.fps / config.mouth_sample_fps))
+    timeline = timeline or read_video_timeline(path, config.subprocess_timeout_sec)
+    end = timeline.duration_sec or math.nextafter(timeline.times[-1], math.inf)
+    intervals = ([(0, end)] if within is None else
+                 [(max(0, a - margin), b + margin) for a, b in within])
+    indices = timeline.select(intervals, config.mouth_sample_fps)
     out: list[MouthSample] = []
-    cap = cv2.VideoCapture(str(path))
+    cap = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
     try:
         with vision.FaceLandmarker.create_from_options(options) as landmarker:
-            index = 0
-            while True:
-                t = index / media.fps
-                wanted = index % stride == 0 and (
-                    within is None or any(a - margin <= t <= b + margin for a, b in within)
-                )
-                if not wanted:
-                    if not cap.grab():
-                        break
-                    index += 1
-                    continue
-                ok, frame = cap.read()
-                if not ok:
-                    break
+            for _, t, frame in decoded_frames(cap, timeline, indices):
                 rgb = np.ascontiguousarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 result = landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
                 h, w = frame.shape[:2]
-                out.append(_sample(round(t, 3), result.face_landmarks, w, h))
-                index += 1
+                out.append(_sample(t, result.face_landmarks, w, h))
     finally:
         cap.release()
     return out
