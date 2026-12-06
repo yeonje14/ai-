@@ -15,7 +15,7 @@ if __package__ in (None, ""):
 
 from scripts import evidence_range_run as run
 
-from server.axes.alignment.report import MODEL_VERSION, OFFSET_FPS, VSHIFT, finite_number
+from server.axes.alignment.report import OFFSET_FPS, VSHIFT, finite_number
 
 SEED = 20261127
 REPLICATES = 2000
@@ -24,6 +24,10 @@ MIN_FIT, MIN_CHECK = 50, 30
 MAX_FPR = 0.05
 SIGNALS = ("waverep", "syncnet")
 # 봉인된 측정 조합. 현재 설치 환경에서 옛 버전을 추정하지 않는다.
+SYNC_VERSION_BY_GATE = {
+    "gate-v2": "syncnet-python-0.2.3-ab819ba-frame-alignment-v2",
+    "gate-v3": "syncnet-python-0.2.3-ab819ba-frame-alignment-v3",
+}
 WAVE_VERSION_BY_GATE = {"gate-v2": "waverep-dinov2-G4", "gate-v3": "waverep-dinov2-G4-pts-v1"}
 
 
@@ -41,12 +45,12 @@ def gate_bounds(result):
             (result.get("gate") or {}).get("eligible_segments", [])}
 
 
-def sync_tracks(result, gate):
+def sync_tracks(result, gate, model_version):
     """측정 때 저장한 모델·실행 장치를 대조하고 유효한 트랙만 반환한다."""
     sync = (result.get("axis_raw") or {}).get("syncnet") or {}
     axis = (result.get("axes") or {}).get("alignment") or {}
     device = sync.get("device_used")
-    if (axis.get("model_version") != MODEL_VERSION or device not in ("cpu", "mps")
+    if (axis.get("model_version") != model_version or device not in ("cpu", "mps")
             or axis.get("device_used") != device or sync.get("offset_fps") != OFFSET_FPS
             or sync.get("status") not in ("completed", "partial")):
         return
@@ -159,7 +163,7 @@ def read_sessions(root, role, rows, gate_version):
                     if wave_values:
                         waves.append(WaveMeasurement(len(sessions), condition, who,
                                                      recorded_wave_version(result, gate_version), wave_values))
-                    for bounds, device, offset, confidence in sync_tracks(result, gate):
+                    for bounds, device, offset, confidence in sync_tracks(result, gate, SYNC_VERSION_BY_GATE[gate_version]):
                         tracks.append(SyncTrack(len(sessions), condition, (who, *bounds), device, offset, confidence))
         for condition, flags in gate_flags.items():
             gate_by_condition[condition]["observed"] += 1
@@ -178,7 +182,7 @@ def prefix_complete(stop):
     return stop["passed"] >= stop["target"] or stop["processed"] == stop["reserved"]
 
 
-def fit_sync_confidence(tracks, stop):
+def fit_sync_confidence(tracks, stop, model_version):
     by_device = defaultdict(list)
     for track in tracks:
         if track.condition == "original":
@@ -186,7 +190,7 @@ def fit_sync_confidence(tracks, stop):
     device = next(iter(by_device)) if len(by_device) == 1 else None
     values = by_device.get(device, [])
     lower = float(np.percentile(values, 2.5, method="linear")) if values and prefix_complete(stop) else None
-    return dict(model_version=MODEL_VERSION, device=device, source_role="range_fit",
+    return dict(model_version=model_version, device=device, source_role="range_fit",
                 source_condition="original", percentile=2.5, interpolation="linear",
                 successful_tracks=sum(map(len, by_device.values())), min_lse_c=lower)
 
@@ -397,7 +401,7 @@ def generate(root, rows):
     samples, tracks, waves, stops = {}, {}, {}, {}
     for role in run.ROLES:
         samples[role], tracks[role], waves[role], stops[role] = read_sessions(root, role, rows[role], gate_version)
-    confidence = fit_sync_confidence(tracks["range_fit"], stops["range_fit"])
+    confidence = fit_sync_confidence(tracks["range_fit"], stops["range_fit"], SYNC_VERSION_BY_GATE[gate_version])
     for role in run.ROLES:
         stops[role]["sync_low_confidence"] = apply_sync_confidence(samples[role], tracks[role], confidence)
     wave_reference = apply_wave_reference(samples, waves, stops)

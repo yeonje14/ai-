@@ -4,6 +4,7 @@ import pytest
 from scripts import evidence_range_stats as stats
 
 run = stats.run
+LEGACY_SYNC = "syncnet-python-0.2.3-ab819ba-frame-alignment-v2"
 
 
 def sessions(numbers, duplicate=False):
@@ -80,7 +81,7 @@ def test_files_and_stop(tmp_path, monkeypatch):
                            people={"A": {"status": "measured"}})))
             segment = dict(start_sec=1, end_sec=2)
             result = dict(gate=dict(eligible_segments=[segment]), axes={"alignment": dict(
-                model_version=stats.MODEL_VERSION, device_used="cpu")}, axis_raw=dict(
+                model_version=LEGACY_SYNC, device_used="cpu")}, axis_raw=dict(
                 syncnet=dict(status="completed", device_used="cpu", offset_fps=25, segments=[dict(**segment, status="completed",
                              tracks=[dict(offset_frames=-3, lse_c=2+i), dict(offset_frames=1, lse_c=2+i)])]),
                 waverep=dict(frames=[dict(index=30, logit=5)], sampling=dict(sample_fps=1))))
@@ -147,7 +148,7 @@ def test_wave_summary_uses_selected_frame_pts_for_statistics():
     assert summary["frames"] == [dict(index=2, clip_pts_sec=0.21, logit=-1.25)]
 
 
-def synthetic_result(tracks, *, device="cpu", model=stats.MODEL_VERSION):
+def synthetic_result(tracks, *, device="cpu", model=LEGACY_SYNC):
     bounds = dict(start_sec=1, end_sec=3)
     def segment(start, end, status, pairs):
         return dict(start_sec=start, end_sec=end, status=status,
@@ -187,7 +188,7 @@ def test_fit_only_track_percentile_then_segment_median(tmp_path):
         check = synthetic_result([(14, 1), (-4, 2), (8, extreme)])
         report = synthetic_report(tmp_path, fit, check)
         reference = report["reference_version"]["sync_confidence"]
-        assert reference == dict(model_version=stats.MODEL_VERSION, device="cpu", source_role="range_fit",
+        assert reference == dict(model_version=LEGACY_SYNC, device="cpu", source_role="range_fit",
                                  source_condition="original", percentile=2.5, interpolation="linear",
                                  successful_tracks=3, min_lse_c=2)
         assert report["conditions"]["original"]["signals"]["syncnet"]["session_maxima"] == [4/25]
@@ -224,7 +225,7 @@ def test_missing_sync_preserves_wave(tmp_path, case):
 
 def test_incomplete_fit_with_valid_track_has_no_lower_bound():
     track = stats.SyncTrack(0, "original", ("A", 1, 3), "cpu", -14, 5)
-    confidence = stats.fit_sync_confidence([track], dict(passed=1, target=2, processed=1, reserved=3))
+    confidence = stats.fit_sync_confidence([track], dict(passed=1, target=2, processed=1, reserved=3), LEGACY_SYNC)
     assert confidence["successful_tracks"] == 1
     assert confidence["min_lse_c"] is None
 
@@ -232,12 +233,12 @@ def test_incomplete_fit_with_valid_track_has_no_lower_bound():
 def test_recorded_metadata_and_nonfinite_tracks():
     result = synthetic_result([(14, float("nan")), (-14, float("inf")), (-14, 3)])
     gate = stats.gate_bounds(result)
-    assert list(stats.sync_tracks(result, gate)) == [((1, 3), "cpu", -14, 3)]
+    assert list(stats.sync_tracks(result, gate, LEGACY_SYNC)) == [((1, 3), "cpu", -14, 3)]
     result["axes"]["alignment"]["device_used"] = "mps"
-    assert list(stats.sync_tracks(result, gate)) == []
+    assert list(stats.sync_tracks(result, gate, LEGACY_SYNC)) == []
     result["axes"]["alignment"].pop("model_version")
     result["axes"]["alignment"]["device_used"] = "cpu"
-    assert list(stats.sync_tracks(result, gate)) == []
+    assert list(stats.sync_tracks(result, gate, LEGACY_SYNC)) == []
 
 
 @pytest.mark.parametrize("unpaired", ["waverep", "syncnet"])
@@ -371,6 +372,7 @@ def test_only_subminimum_signal_in_extra_session():
 def test_new_reference_reads_only_its_measured_gate(tmp_path, stamp):
     value = synthetic_result([(2, 5)])
     value["axes"]["signal"]["model_version"] = "waverep-dinov2-G4-pts-v1"
+    value["axes"]["alignment"]["model_version"] = "syncnet-python-0.2.3-ab819ba-frame-alignment-v3"
     if stamp:
         value["measurement_gate_version"] = stamp
     report = synthetic_report(tmp_path, {"A": value}, value, gate_version="gate-v3")
@@ -458,3 +460,15 @@ def test_persisted_publication_union(tmp_path, case, n_check, diagnostic, blocki
         if case == "all_abstained":
             assert result["signals"]["syncnet"]["n_check_all_abstained"] == n_check
         assert_saved_summary(tmp_path, cond, result)
+
+def test_current_gate_does_not_inherit_old_cut_confidence(tmp_path):
+    from server.axes.alignment.report import MODEL_VERSION
+
+    assert MODEL_VERSION == "syncnet-python-0.2.3-ab819ba-frame-alignment-v3"
+    value = synthetic_result([(2, 5)], model=LEGACY_SYNC)
+    value["measurement_gate_version"] = "gate-v3"
+    value["axes"]["signal"]["model_version"] = "waverep-dinov2-G4-pts-v1"
+    ref = synthetic_report(tmp_path, {"A": value}, value, gate_version="gate-v3")["reference_version"]
+    assert ref["sync_confidence"]["min_lse_c"] is None
+    assert ref["sync_confidence"]["successful_tracks"] == 0
+    assert ref["waverep"]["device"] == "cpu"
