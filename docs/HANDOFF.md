@@ -28,7 +28,7 @@ python -m pytest -q -rs
 최종 코드 `a6f297c`에서 trinity 전체 pytest는 **1,153 통과·87 건너뜀·0 실패**(83.94초, Starlette 사용 중단 예정 경고 1개)였다. `app/`에서 `flutter analyze --no-pub` 지적 0건, `flutter test --no-pub --reporter expanded` 204 통과·0 실패였다.
 
 - 미검증 87개는 분리 체크아웃의 학습 venv(55), 학습 또는 MotionPhys venv(5), Gate 모델(11), 본인 영상 샘플(7), MotionPhys 모델·환경·샘플(5), LightGBM(1), MAVOS-DD 목록(1), Oxford 예제·가중치(1), WaveRep 환경·가중치·샘플(1)을 요구한다. 이전 기준 결과를 대체할 신규 기준 측정과 서비스 비교 API는 승인 대기다.
-- 통합 PR은 `fix/audit-media-worker` → `main`이며 사용자가 병합한다. 다음 미완료 작업은 3A SyncNet 양성 대조다. 본인 A–E와 허용된 파일럿 전처리본의 시간 이동·음성 교체를 탐색적으로 대조한다. 12월 15일까지 파일럿이 해결되지 않으면 계획대로 2단계 또는 근거 표시만 하는 3단계로 축소한다.
+- 열린 [통합 PR #57](https://github.com/yeonje14/ai-/pull/57)은 `fix/audit-media-worker` → `main`이며 사용자가 병합한다. 다음 미완료 작업은 3A SyncNet 양성 대조다. 본인 A–E와 허용된 파일럿 전처리본의 시간 이동·음성 교체를 탐색적으로 대조한다. 12월 15일까지 파일럿이 해결되지 않으면 계획대로 2단계 또는 근거 표시만 하는 3단계로 축소한다.
 
 ## 작업 2 · gate-v2 기준 범위 최초 실측 집계 (2026-12-06)
 
