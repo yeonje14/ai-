@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 
 from server.gate import audio_track
 from server.gate.types import GateConfig
+from server.media_timeline import TimelineError, read_video_origin
 
 SAMPLE_RATE = 16000
 _BYTES_PER_SAMPLE = 2
@@ -22,15 +23,32 @@ class AudioDecodeError(RuntimeError):
     pass
 
 
-def decode_pcm(path: Path, timeout_sec: float, audio_index: int) -> bytes:
-    """audio_index 트랙(입력 전체의 스트림 번호)의 16kHz 모노 16비트 PCM."""
-    cmd = [
-        "ffmpeg", "-nostdin", "-v", "error",
-        "-i", str(path),
-        "-map", f"0:{int(audio_index)}",
-        "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE),
-        "-f", "s16le", "-",
-    ]
+def aligned_audio_filter(origin_sec: float, end_sec: float | None = None) -> str:
+    # -copyts로 보존한 demuxer PTS에서 첫 표시 영상 프레임의 시각만 뺀다.
+    # first_pts는 앞선 음성을 자르고 늦은 음성은 무음으로 채운다. 중간 불연속도 보존한다.
+    limit = "" if end_sec is None else f"atrim=end={end_sec:.9f},"
+    return (f"asetpts=PTS-({origin_sec:.9f})/TB,{limit}"
+            f"aresample={SAMPLE_RATE}:async=1:min_hard_comp=0.002:first_pts=0")
+
+
+def pcm_command(path: Path, timeout_sec: float, audio_index: int,
+                duration_sec: float | None = None) -> list[str]:
+    """Gate와 긴 영상 창 선택기가 같은 트랙·샘플 시간축을 디코딩한다."""
+    try:
+        origin = read_video_origin(path, timeout_sec=timeout_sec)
+    except TimelineError as exc:
+        raise AudioDecodeError("unreadable video timeline") from exc
+    # 분리된 다운로드 오디오는 그 파일의 재생 시계를 사용한다. 원본 영상 PTS를 추정하지 않는다.
+    clock = [] if origin is None else ["-copyts"]
+    limit = [] if duration_sec is None else ["-t", str(duration_sec)]
+    return ["ffmpeg", "-nostdin", "-v", "error", *clock, "-i", str(path),
+            "-map", f"0:{int(audio_index)}", "-vn", "-af", aligned_audio_filter(origin or 0.0, duration_sec),
+            *limit, "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "-"]
+
+
+def decode_pcm(path: Path, timeout_sec: float, audio_index: int, duration_sec: float | None = None) -> bytes:
+    """영상 첫 표시 프레임 기준 16kHz 모노 16비트 PCM."""
+    cmd = pcm_command(path, timeout_sec, audio_index, duration_sec)
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=timeout_sec, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -91,7 +109,7 @@ def select_audio_index(path: Path, timeout_sec: float) -> int:
     return index
 
 
-def detect_speech(path: Path, config: GateConfig) -> list[tuple[float, float]]:
+def detect_speech(path: Path, config: GateConfig, *, duration_sec: float | None = None) -> list[tuple[float, float]]:
     index = select_audio_index(path, config.subprocess_timeout_sec)
-    pcm = decode_pcm(path, config.subprocess_timeout_sec, index)
+    pcm = decode_pcm(path, config.subprocess_timeout_sec, index, duration_sec)
     return flags_to_intervals(speech_flags(pcm, config), config)

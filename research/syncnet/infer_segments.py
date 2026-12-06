@@ -18,6 +18,8 @@ from server.axes.alignment.report import (NO_LONG_SCENE, SEGMENT_TOO_SHORT, metr
                                          validate_tracks)
 # Gate VAD·압축 에뮬레이터와 같은 오디오 트랙 규칙(표준 라이브러리만, docs/DESIGN.md §15.3 2026-11-19)
 from server.gate.audio_track import select_audio_stream
+from server.gate.vad import aligned_audio_filter
+from server.media_timeline import read_video_origin
 
 
 def verify_weights(weights_dir: Path) -> None:
@@ -147,19 +149,22 @@ def cut_segment(video: Path, start: float, end: float, dest: Path, audio_index: 
     # 같은 입력의 비디오/오디오를 동일 시간 창으로 절단한다. 하드웨어 인코더는 쓰지 않는다.
     # 오디오는 규칙이 고른 트랙(audio_index, 입력 전체의 스트림 번호)만 명시해 쓴다.
     frames = round((end - start) * 25)
+    origin = read_video_origin(video)
+    if origin is None:
+        raise ValueError('missing video timeline')
     # trim/atrim은 demuxer가 edit list를 반영한 공통 시간축에서 작동한다.
     # 양쪽의 첫 PTS를 독립적으로 지우면 늦게 시작한 스트림의 지연까지 사라진다.
-    video_filter = (f'trim=start={start},settb=AVTB,'
+    video_filter = (f'settb=AVTB,setpts=PTS-({origin:.9f})/TB,trim=start={start},'
                     f'setpts=PTS-STARTPTS+(STARTPTS-{start}/TB),'
                     'fps=25:start_time=0:round=up:eof_action=pass,'
                     # VFR에서는 다음 PTS까지 읽어 마지막 표시 프레임을 결정한다.
                     # 실제 영상이 먼저 끝나면 남은 시간에는 얼굴 대신 검은 화면을 쓴다.
                     f'tpad=stop=-1:stop_mode=add,trim=end_frame={frames}')
-    audio_filter = (f'aresample=16000:async=1:first_pts=0,atrim=start={start}:end={end},'
+    audio_filter = (f'{aligned_audio_filter(origin, end)},atrim=start={start}:end={end},'
                     'asetpts=PTS-STARTPTS')
     # upstream의 25fps AVI 변환에서 오디오까지 재인코딩하면 MP3 지연으로 영상이 중복된다.
     audio = dest.with_suffix('.wav')
-    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', str(video),
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-copyts', '-i', str(video),
            '-map', '0:v:0', '-vf', video_filter, '-fps_mode', 'passthrough', '-c:v', 'ffv1', str(dest),
            '-map', f'0:{int(audio_index)}', '-af', audio_filter, '-c:a', 'pcm_s16le', '-ac', '1', str(audio)]
     subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL,

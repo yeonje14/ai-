@@ -3,6 +3,7 @@
 규칙: 디코딩할 수 있는 오디오 중 default 표시가 있는 것(여럿이면 index가 가장 작은 것),
 없으면 디코딩할 수 있는 것 중 index가 가장 작은 것. 없으면 None.
 """
+import array
 import importlib
 import shutil
 import subprocess
@@ -140,7 +141,14 @@ def cases(tmp_path_factory):
 
 
 def which_track(data, path, window=None):
-    found = [i for i in (1, 2) if data == pcm(path, i, window)]
+    # AAC priming·영상 시작 오프셋을 자른 뒤에도 사인파 주파수로 원본 트랙을 식별한다.
+    def frequency(pcm_data):
+        samples = array.array("h", pcm_data)[3200:11200]
+        assert len(samples) == 8000
+        return 2 * sum(a < 0 <= b for a, b in zip(samples, samples[1:]))
+
+    frequency_hz = frequency(data)
+    found = [i for i in (1, 2) if abs(frequency_hz - frequency(pcm(path, i, window))) < 6]
     assert len(found) == 1, "두 트랙 중 정확히 하나와 같아야 한다"
     return found[0]
 
@@ -205,10 +213,10 @@ def test_original_samples_keep_track_one(name):
     assert [(s["index"], s["codec_name"], s["default"], s["decodable"]) for s in selection.streams] == [
         (1, "aac", True, True), (2, None, False, False)]  # 두 번째는 Apple APAC(디코더 없음)
     assert vad.select_audio_index(path, 120) == 1 and syncnet_runner().audio_index_of(path) == 1
-    # Gate PCM이 예전 명령(-map 없이 FFmpeg 자동 선택)과 바이트 단위로 같다
+    # 기존 샘플에서 명시적 선택과 예전 FFmpeg 자동 선택은 같은 트랙이다.
     old = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
                           "-f", "s16le", "-"], check=True, capture_output=True).stdout
-    assert vad.decode_pcm(path, 120, selection.index) == old
+    assert pcm(path, selection.index) == old
 
 
 def test_gate_vad_raises_decode_error_when_nothing_to_select(monkeypatch, tmp_path):

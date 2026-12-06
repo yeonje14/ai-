@@ -102,7 +102,7 @@ def _run(path: Path, job_dir: Path, settings: Settings, on_tick: Callable[[], bo
 
 def select_audio_window(path: Path, duration_sec: float, job_dir: Path, settings: Settings,
                         on_tick: Callable[[], bool]) -> Window:
-    """다운로드 1단계의 오디오를 조사한다. 시간 기준은 원본 영상의 초다."""
+    """다운로드 1단계 오디오의 재생 시계에서 창을 고른다. 분리된 영상의 시작 PTS는 알 수 없다."""
     window = _run(path, job_dir, settings, on_tick, duration_sec)
     if window is None:
         raise WindowError("media_unreadable")

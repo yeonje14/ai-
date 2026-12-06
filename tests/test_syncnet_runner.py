@@ -137,6 +137,7 @@ def test_audio_index_of_returns_none_when_probe_fails(tmp_path, monkeypatch):
 def test_cut_command_has_shared_av_time_window_and_argument_list(tmp_path, monkeypatch):
     mod = runner()
     calls = []
+    monkeypatch.setattr(mod, 'read_video_origin', lambda path: 0.0)
     monkeypatch.setattr(mod.subprocess, 'run', lambda cmd, **kwargs: calls.append((cmd, kwargs)))
     source, dest = tmp_path / 'a b.mp4', tmp_path / 'clip.avi'
     mod.cut_segment(source, 1.25, 4.75, dest, 2)
