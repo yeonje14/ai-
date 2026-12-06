@@ -136,18 +136,15 @@ def test_wave_frame_times_and_legacy():
     assert stats.wave_measurements(result, stats.gate_bounds(result)) == {}
 
 
-def test_wave_summary_uses_decoded_index_and_clip_origin(monkeypatch, tmp_path):
+def test_wave_summary_uses_selected_frame_pts_for_statistics():
     from scripts import seamless_first_pair as pair
 
-    raw = dict(status="completed", video={"frame_count": 4}, model={"device_used": "mps"},
-               frames=[dict(index=2, time_sec=0.2, logit=-1.25)])
-    monkeypatch.setattr(pair, "_frame_pts", lambda src, n: [3, 3.09, 3.21, 3.29])
-    summary = pair._summ_waverep(raw, tmp_path / "synthetic")
+    raw = dict(status="completed", video={"frame_count": 4, "first_frame_pts_sec": 3},
+               model={"device_used": "mps"}, frames=[dict(index=2, time_sec=0.21, logit=-1.25)])
+    summary = pair._summ_waverep(raw)
     assert summary["device_used"] == "mps"
     assert summary["first_frame_pts_sec"] == 3
     assert summary["frames"] == [dict(index=2, clip_pts_sec=0.21, logit=-1.25)]
-    monkeypatch.setattr(pair, "_frame_pts", lambda src, n: [])
-    assert "clip_pts_sec" not in pair._summ_waverep(raw, tmp_path / "synthetic")["frames"][0]
 
 
 def synthetic_result(tracks, *, device="cpu", model=stats.MODEL_VERSION):
@@ -291,8 +288,7 @@ def test_publication_requires_own_pairs(tmp_path, unpaired, n_pairs):
         assert (blocking["numerator"], blocking["denominator"]) == (0, 30)
         assert blocking["signals"] == [s for s in stats.SIGNALS if s != unpaired]
         assert blocking["wilson95"] == pytest.approx(stats.rate([False]*30, 30)["wilson95"])
-    summary = (tmp_path / "stats/summary.md").read_text()
-    assert "진단용" in summary and "공개 차단용" in summary
+        assert_saved_summary(tmp_path, cond, report["conditions"][cond])
 
 
 @pytest.mark.parametrize("n", [0, 1, 29, 30])
@@ -389,3 +385,76 @@ def test_unknown_reference_cannot_publish(tmp_path):
     value = synthetic_result([(2, 5)])
     with pytest.raises(ValueError, match="Gate"):
         synthetic_report(tmp_path, {"A": value}, value, gate_version="unknown")
+
+
+def assert_saved_summary(root, condition, result):
+    body = (root / "stats/summary.md").read_text().split(f"## {condition}\n")[1].split("\n## ")[0]
+    for signal, row in result["signals"].items():
+        assert (f"{signal} 기준 측정 {row['n_fit']}, 검증 측정 {row['n_check']}, "
+                f"검증 짝비교 가능 {row['n_check_paired']}, 짝비교 후 전부 보류 "
+                f"{row['n_check_all_abstained']}세션 · {row['status']}") in body
+    for key, title in (("diagnostic_session_rate", "진단용 합산 세션 오탐률"),
+                       ("publication_session_rate", "공개 차단용 후보 합산 세션 오탐률")):
+        rate = result[key]
+        n, d = int(rate["numerator"]), rate["denominator"]
+        ci = rate["wilson95"]
+        estimate, interval = "계산 불가", "계산 불가"
+        if d:
+            assert rate["estimate"] == n / d
+            assert ci == pytest.approx(stats.rate([True] * n + [False] * (d - n), d)["wilson95"])
+            estimate = f"{n/d:.1%}"
+            interval = f"{ci[0]:.1%}–{ci[1]:.1%}"
+        else:
+            assert ci is None and rate["estimate"] is None
+        signals = ", ".join(rate["signals"]) or "없음"
+        assert (f"{title} (포함 신호 {signals}) {n}/{d} ({estimate}) · "
+                f"Wilson 95% {interval} · 결측 {rate['missing']}") in body
+
+
+@pytest.mark.parametrize("case,n_check,diagnostic,blocking,status", [
+    ("same", 30, (1, 30), (1, 30), ("published", "published")),
+    ("different", 30, (2, 30), (2, 30), ("release_blocked", "release_blocked")),
+    ("different", 40, (2, 40), (2, 40), ("published", "published")),
+    ("subminimum_only", 31, (1, 31), (0, 30), ("published", "not_published")),
+    ("all_abstained", 30, (0, 30), (0, 30), ("published", "published")),
+    ("no_candidate", 29, (0, 29), (0, 0), ("not_published", "not_published")),
+])
+def test_persisted_publication_union(tmp_path, case, n_check, diagnostic, blocking, status):
+    rows = {}
+    run.write_json(tmp_path / "reference_version.json", dict(gate_version="gate-v2",
+                   targets=run.TARGETS, reservation_sha256={k: v[1] for k, v in run.RANGE_LISTS.items()}))
+    for role, count in (("range_fit", 50), ("range_check", n_check)):
+        rows[role] = [dict(order=i, vendor="V00") for i in range(count)]
+        for i in range(count):
+            directory = run.session_dir(tmp_path, role, i)
+            run.write_json(directory / "state.json", dict(analyze=dict(status=run.DONE, session_passed=True,
+                           people={"A": {"status": "measured"}})))
+            for cond in run.CONDITIONS:
+                result = synthetic_result([(2, 5)])
+                if role == "range_check":
+                    wave = result["axis_raw"]["waverep"]["frames"]
+                    sync = result["axis_raw"]["syncnet"]["segments"]
+                    if case in ("same", "different") and i == 0:
+                        wave[0]["logit"] = 9
+                    if ((case == "same" and i == 0) or (case == "different" and i == 1)
+                            or (case == "all_abstained" and cond != "original")):
+                        sync[0]["tracks"][0]["offset_frames"] = 9
+                    if case == "subminimum_only":
+                        if i == 30:
+                            wave.clear()
+                            sync[0]["tracks"][0]["offset_frames"] = 9
+                        else:
+                            sync.clear()
+                run.write_json(directory / "results" / f"A.{cond}.json", result)
+    stats.generate(tmp_path, rows)
+    report = run.read_json(tmp_path / "stats/stats.json")
+    for cond, result in report["conditions"].items():
+        assert tuple(result["signals"][s]["status"] for s in stats.SIGNALS) == status
+        for key, expected in (("diagnostic_session_rate", diagnostic), ("publication_session_rate", blocking)):
+            assert (result[key]["numerator"], result[key]["denominator"]) == expected
+        assert result["diagnostic_session_rate"]["signals"] == list(stats.SIGNALS)
+        assert result["publication_session_rate"]["signals"] == [
+            sig for sig, state in zip(stats.SIGNALS, status) if state != "not_published"]
+        if case == "all_abstained":
+            assert result["signals"]["syncnet"]["n_check_all_abstained"] == n_check
+        assert_saved_summary(tmp_path, cond, result)
