@@ -142,7 +142,7 @@ def test_sigterm_while_waiting_for_terminal_write(account_queue, busy_worker, mo
     assert busy_worker == [os.getpid()]
 
 
-@pytest.mark.parametrize("operation", ["claim", "advance_stage", "heartbeat", "finish"])
+@pytest.mark.parametrize("operation", ["claim", "advance_stage", "heartbeat", "save_run_info", "finish"])
 def test_unrelated_database_error_propagates(account_queue, busy_worker, monkeypatch, operation):
     account_queue.enqueue(REGISTERED_ID, "test-user", 3)
 
@@ -153,3 +153,28 @@ def test_unrelated_database_error_propagates(account_queue, busy_worker, monkeyp
     monkeypatch.setattr(JobQueue, operation, broken)
     with pytest.raises(sqlite3.OperationalError, match="no such table"):
         worker.main(["--drain"])
+
+
+def test_corrupt_run_info_db_error_propagates(account_queue, busy_worker, monkeypatch, tmp_path):
+    account_queue.enqueue(REGISTERED_ID, "test-user", 3)
+    broken_db = tmp_path / "unreadable.sqlite3"
+    broken_db.write_bytes(b"not a SQLite database")
+
+    def broken(self, *args):
+        with closing(sqlite3.connect(broken_db)) as conn:
+            conn.execute("SELECT * FROM sqlite_schema")
+
+    monkeypatch.setattr(JobQueue, "save_run_info", broken)
+    with pytest.raises(sqlite3.DatabaseError) as error:
+        worker.main(["--drain"])
+    assert error.value.sqlite_errorcode == sqlite3.SQLITE_NOTADB
+
+
+def test_busy_run_info_is_skipped(account_queue, busy_worker, monkeypatch, caplog):
+    aid = account_queue.enqueue(REGISTERED_ID, "test-user", 3)
+    with contend_at(account_queue, monkeypatch, "save_run_info", on_busy=lambda holder: holder.commit()) as expired:
+        assert worker.main(["--drain"]) == 0
+    assert expired == ["save_run_info"]
+    assert "run info not saved" in caplog.text
+    assert account_queue.get(aid, "test-user").job_status == "finished"
+    assert busy_worker == [os.getpid()]

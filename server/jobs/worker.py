@@ -83,6 +83,12 @@ class _StopWorker(Exception):
 _T = TypeVar("_T")
 
 
+def _sqlite_contention(exc: sqlite3.Error) -> bool:
+    # 확장 오류 코드의 하위 8비트가 기본 코드다.
+    primary_code = getattr(exc, "sqlite_errorcode", 0) & 0xff
+    return primary_code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 def _queue_call(
     operation: Callable[..., _T], *args: Any, check_wait: Callable[[], None] | None = None,
 ) -> _T:
@@ -91,9 +97,7 @@ def _queue_call(
         try:
             return operation(*args)
         except sqlite3.OperationalError as exc:
-            # 확장 오류 코드의 하위 8비트가 기본 코드다.
-            primary_code = getattr(exc, "sqlite_errorcode", 0) & 0xff
-            if primary_code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            if not _sqlite_contention(exc):
                 raise
             time.sleep(0.1)
             if check_wait is not None:
@@ -477,8 +481,10 @@ def process(
             run_info[axis_name] = entry
             try:
                 queue.save_run_info(job.analysis_id, worker_id, job.attempts, dict(run_info))
-            except Exception:
-                # 기록 실패가 분석을 막지 않는다. 내용은 로그에 남기지 않는다
+            except Exception as exc:
+                if isinstance(exc, sqlite3.Error) and not _sqlite_contention(exc):
+                    raise
+                # 진단 기록은 잠금 대기가 끝나면 건너뛴다.
                 log.warning("job %s run info not saved", job.analysis_id)
             if interrupted:
                 # 추론 중에 lease를 잃었거나 취소·작업 타임아웃이 났다. 결과를 만들지 않는다.
