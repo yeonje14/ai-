@@ -1,0 +1,8 @@
+#!/bin/sh
+# 새 터미널에서도 동일한 모델 검증 환경을 쓴다.
+set -eu
+unset PYTHONHOME PYTHONPATH
+PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin"
+export PATH
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+exec /opt/anaconda3/envs/trinity/bin/python "$root/research/seamless/night_batch.py" "$@"
