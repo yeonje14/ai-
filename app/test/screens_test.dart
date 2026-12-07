@@ -50,6 +50,25 @@ Future<void> scrollToEnd(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('한 축이 실패해도 성공한 축의 측정 영역을 요약과 상세에 표시한다', (tester) async {
+    final json = mockResultJson(MockScenario.abstained, 'areas');
+    json['axes'] = {
+      'signal': {'status': 'completed'},
+      'physics': {'status': 'completed'},
+      'alignment': {'status': 'error', 'reason_code': 'tracking_failed'},
+    };
+    final res = AnalysisResult.fromJson(json);
+    for (final screen in [
+      ResultScreen(kind: ScreenKind.abstained, result: res, onShowDetail: noop, onRestart: noop),
+      DetailScreen(result: res, onBack: noop),
+    ]) {
+      await pumpScreen(tester, screen);
+      expect(find.text('화면 가운데의 무늬를 살펴봤어요.'), findsOneWidget);
+      expect(find.text('화면 전체에서 점들이 어떻게 움직였는지 살펴봤어요.'), findsOneWidget);
+      expect(find.text('얼굴의 움직임'), findsNothing);
+      expect(find.textContaining('입술 움직임과 소리의 시점을 살펴봤어요'), findsNothing);
+    }
+  });
   testWidgets('선택 창과 실제 측정 길이를 따로 표시한다', (tester) async {
     for (final (done, caption) in <(double?, String)>[
       (null, '실제로 측정한 길이를 확인할 수 없습니다.'),
@@ -187,7 +206,7 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
       expect(find.text('붙여넣기'), findsOneWidget);
       expect(find.text('확인하기'), findsOneWidget);
-      for (final title in ['얼굴 화질 신호', '움직임', '입과 소리']) {
+      for (final title in ['화면 가운데의 무늬', '움직임', '입과 소리']) {
         expect(find.text(title), findsOneWidget);
       }
     });
