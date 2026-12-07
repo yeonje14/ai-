@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +52,30 @@ void main() {
     expect((await api.result(job.analysisId)).result?.analysisId, 'recorded-1');
     await api.create(catalog.single.filename);
     expect(api.untilNextState, const Duration(milliseconds: 2500));
+  });
+
+  test('배포 검사와 같은 종료 및 재진입 예시를 파싱한다', () async {
+    final cases = jsonDecode(File('test/fixtures/replay_sequences.json').readAsStringSync()) as List;
+    for (final spec in cases) {
+      final jobs = (spec['jobs'] as List).cast<String>();
+      final recording = {
+        ...data,
+        'status_sequence': [
+          for (var i = 0; i < jobs.length; i++) {
+            'after_sec': i + (spec['first_sec'] as int? ?? 0),
+            'body': {'job_status': jobs[i], 'stage': jobs[i] == 'processing' ? 'waverep' : null,
+                     'completed_stages': []},
+          },
+        ],
+        'result': {...(data['result'] as Map), 'job_status': jobs.last},
+      };
+      final api = ReplayApi(loadAsset: (p) async => p.endsWith('index.json') ? '["a.json"]' : jsonEncode(recording));
+      if (spec['valid'] == true) {
+        expect(await api.recordings(), hasLength(1), reason: jobs.toString());
+      } else {
+        await expectLater(api.recordings(), throwsFormatException, reason: jobs.toString());
+      }
+    }
   });
 
   test('목록 밖 이름과 임의 URL은 재생할 수 없다', () async {
