@@ -140,7 +140,7 @@ class ResultScreen extends StatelessWidget {
             ],
           ),
         const SectionTitle('분석한 구간'),
-        for (final e in result.explanations.where(isWindowEvidence))
+        for (final e in result.explanations.where((e) => e.templateId == 'ANALYSIS_WINDOW'))
           Padding(padding: const EdgeInsets.only(bottom: TSpace.x2), child: Text(windowEvidenceText(e), style: TText.body.copyWith(color: p.ink))),
         if (c?.videoDurationSec != null)
           CoverageBar(

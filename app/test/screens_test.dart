@@ -80,6 +80,9 @@ void main() {
       json['explanations'] = [{
         'template_id': 'ANALYSIS_WINDOW', 'reason_code': 'unvalidated_condition',
         'message': '전체 3분 20초 중 70~130초를 분석했습니다.',
+      }, if (done == 4) {
+        'template_id': 'GATE_ELIGIBLE_SEGMENT', 'reason_code': 'unvalidated_condition',
+        'message': 'Gate 적합 구간: 80~100초.',
       }];
       json['coverage'] = {'video_duration_sec': 200, 'analyzed_duration_sec': done,
         'analyzed_segments': [if (done == 4) {'start_sec': 81, 'end_sec': 85}]};
@@ -92,7 +95,11 @@ void main() {
         expect(find.text('전체 3분 20초 중 70~130초를 검사 대상으로 골랐습니다.'), findsOneWidget);
         expect(find.text(caption), findsOneWidget);
         expect(find.textContaining('70~130초를 분석했습니다'), findsNothing);
-        if (done == 4) expect(find.textContaining('1:21–1:25'), findsOneWidget);
+        if (done == 4) {
+          expect(find.textContaining('1:21–1:25'), findsOneWidget);
+          expect(find.text('시간 막대는 화면 가운데의 무늬를 측정한 구간을 보여줘요.'), findsOneWidget);
+          expect(find.textContaining('80~100초'), screen is DetailScreen ? findsOneWidget : findsNothing);
+        }
       }
     }
   });
