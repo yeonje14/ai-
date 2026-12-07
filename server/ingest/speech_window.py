@@ -155,4 +155,4 @@ def apply_window(result, window: Window | None) -> None:
     seconds = _seconds(window.duration_sec - minutes * 60)
     span = f"{_seconds(window.start_sec)}~{_seconds(window.end_sec)}초"
     result["explanations"].append({"template_id": "ANALYSIS_WINDOW", "reason_code": "unvalidated_condition",
-                                   "message": f"전체 {minutes}분 {seconds}초 중 {span}를 분석했습니다."})
+                                   "message": f"전체 {minutes}분 {seconds}초 중 {span}를 검사 대상으로 골랐습니다."})

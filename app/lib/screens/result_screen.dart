@@ -141,7 +141,7 @@ class ResultScreen extends StatelessWidget {
           ),
         const SectionTitle('분석한 구간'),
         for (final e in result.explanations.where(isWindowEvidence))
-          Padding(padding: const EdgeInsets.only(bottom: TSpace.x2), child: Text(e.message, style: TText.body.copyWith(color: p.ink))),
+          Padding(padding: const EdgeInsets.only(bottom: TSpace.x2), child: Text(windowEvidenceText(e), style: TText.body.copyWith(color: p.ink))),
         if (c?.videoDurationSec != null)
           CoverageBar(
             videoDurationSec: c!.videoDurationSec,
@@ -150,7 +150,9 @@ class ResultScreen extends StatelessWidget {
             endLabel: formatClock(c.videoDurationSec!),
           )
         else
-          Text('분석한 구간이 기록되지 않았습니다.', style: TText.body.copyWith(color: p.muted)),
+          Text(coverageCaption(c), style: TText.body.copyWith(color: p.muted)),
+        if (c != null && c.segments.isNotEmpty)
+          KeyValue(name: '실제로 측정한 구간', value: measuredIntervals(c)),
         const SectionTitle('신호별 확인 내용'),
         SignalCards(result: result),
         const SectionTitle('진짜 영상 범위와 비교'),

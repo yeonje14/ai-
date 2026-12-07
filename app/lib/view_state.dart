@@ -184,9 +184,32 @@ String formatClock(double seconds) {
 /// 분석 범위 문구. 값이 없으면 없다고 말한다.
 String coverageCaption(Coverage? c) {
   final total = c?.videoDurationSec, done = c?.analyzedDurationSec;
-  if (total == null || done == null) return '분석한 구간이 기록되지 않았습니다.';
-  return '영상 ${formatDuration(total)} 가운데 ${formatDuration(done)}를 분석했습니다.';
+  if (c == null) return '분석한 구간이 기록되지 않았습니다.';
+  if (done == null) return '실제로 측정한 길이를 확인할 수 없습니다.';
+  if (done == 0) return '실제로 측정한 시간은 0초입니다.';
+  if (total == null) return '실제로 측정한 시간은 ${measuredDuration(done)}입니다.';
+  return '영상 ${formatDuration(total)} 가운데 ${measuredDuration(done)}를 분석했습니다.';
 }
+
+String measuredDuration(double seconds) =>
+    seconds > 0 && seconds < 1 ? '1초 미만' : formatDuration(seconds);
+
+String measuredIntervals(Coverage? c) {
+  if (c == null || c.segments.isEmpty) {
+    return c?.analyzedDurationSec == 0 ? '없음' : '구간 기록 없음';
+  }
+  String timestamp(double t) {
+    final ms = (t * 1000).round();
+    final decimal = (ms % 1000).toString().padLeft(3, '0').replaceFirst(RegExp(r'0+$'), '');
+    return formatClock(ms / 1000) + (decimal.isEmpty ? '' : '.$decimal');
+  }
+  return [for (final (s, e) in c.segments) '${timestamp(s)}–${timestamp(e)}'].join(' · ');
+}
+
+// 예전 녹화에서도 창 선택 문구가 측정 완료로 읽히지 않게 한다.
+String windowEvidenceText(Explanation e) => e.templateId == 'ANALYSIS_WINDOW'
+    ? e.message.replaceFirst(RegExp(r'를 분석했습니다\.$'), '를 검사 대상으로 골랐습니다.')
+    : e.message;
 
 /// 원시 지표 값. null은 "값 없음"이다. 0으로 바꾸지 않는다.
 String metricText(double? v) => v == null ? '값 없음' : v.toStringAsFixed(2);

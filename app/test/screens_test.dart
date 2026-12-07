@@ -50,6 +50,33 @@ Future<void> scrollToEnd(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('선택 창과 실제 측정 길이를 따로 표시한다', (tester) async {
+    for (final (done, caption) in <(double?, String)>[
+      (null, '실제로 측정한 길이를 확인할 수 없습니다.'),
+      (0, '실제로 측정한 시간은 0초입니다.'),
+      (4, '영상 3분 20초 가운데 4초를 분석했습니다.'),
+    ]) {
+      final json = mockResultJson(MockScenario.abstained, 'window');
+      json['reason_code'] = done == null ? 'gate_timeout' : null;
+      json['explanations'] = [{
+        'template_id': 'ANALYSIS_WINDOW', 'reason_code': 'unvalidated_condition',
+        'message': '전체 3분 20초 중 70~130초를 분석했습니다.',
+      }];
+      json['coverage'] = {'video_duration_sec': 200, 'analyzed_duration_sec': done,
+        'analyzed_segments': [if (done == 4) {'start_sec': 81, 'end_sec': 85}]};
+      final res = AnalysisResult.fromJson(json);
+      for (final screen in [
+        ResultScreen(kind: ScreenKind.abstained, result: res, onShowDetail: noop, onRestart: noop),
+        DetailScreen(result: res, onBack: noop),
+      ]) {
+        await pumpScreen(tester, screen);
+        expect(find.text('전체 3분 20초 중 70~130초를 검사 대상으로 골랐습니다.'), findsOneWidget);
+        expect(find.text(caption), findsOneWidget);
+        expect(find.textContaining('70~130초를 분석했습니다'), findsNothing);
+        if (done == 4) expect(find.textContaining('1:21–1:25'), findsOneWidget);
+      }
+    }
+  });
   testWidgets('SyncNet 부분 검사 수를 결과 요약과 상세에 표시한다', (tester) async {
     final json = mockResultJson(MockScenario.abstained, 'partial-syncnet');
     json['axes'] = {
@@ -421,7 +448,7 @@ void main() {
 
     testWidgets('접근 불가 결과의 상세는 모든 지표가 "값 없음"이다', (tester) async {
       await pumpScreen(tester, DetailScreen(result: mockResult(MockScenario.unavailable), onBack: noop));
-      expect(find.text('분석한 구간이 기록되지 않았습니다.', skipOffstage: false), findsOneWidget);
+      expect(find.text('실제로 측정한 길이를 확인할 수 없습니다.', skipOffstage: false), findsOneWidget);
     });
   });
 

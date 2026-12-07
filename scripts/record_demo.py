@@ -30,7 +30,7 @@ NUM = r"[0-9]{1,7}(?:\.[0-9]{1,6})?"
 SPAN = rf"{NUM}~{NUM}초"
 QUALITY = rf"(?:; 얼굴 높이 중앙값 {NUM}px, 짧은 변 대비 {NUM}, 선명도 중앙값 {NUM}, 영상 짧은 변 {NUM}px, 품질 표본 {NUM}프레임)?"
 MESSAGES = {
-    "ANALYSIS_WINDOW": rf"전체 {NUM}분 {NUM}초 중 {SPAN}를 분석했습니다\.",
+    "ANALYSIS_WINDOW": rf"전체 {NUM}분 {NUM}초 중 {SPAN}를 (?:검사 대상으로 골랐습니다|분석했습니다)\.",
     "GATE_MEDIA": rf"Gate 입력: {NUM}×{NUM}px, {NUM}fps, {NUM}초\.",
     "GATE_ELIGIBLE_SEGMENT": rf"Gate 적합 구간: {SPAN}{QUALITY}\.",
     "GATE_EXCLUDED_SEGMENT": rf"Gate 제외 구간: {SPAN}{QUALITY}\.",
