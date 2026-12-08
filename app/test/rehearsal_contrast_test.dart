@@ -1,17 +1,19 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:trinity_app/design/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trinity_app/api/mock_api.dart';
 import 'package:trinity_app/api/models.dart';
 import 'package:trinity_app/design/theme.dart';
 import 'package:trinity_app/design/tokens.dart';
 import 'package:trinity_app/screens/input_screen.dart';
+import 'package:trinity_app/screens/detail_screen.dart';
 import 'package:trinity_app/screens/result_screen.dart';
 import 'package:trinity_app/view_state.dart';
 
@@ -144,6 +146,44 @@ void main() {
       debugPrint('요약 $size 본문 $body 라벨 $label');
       expect(label, greaterThanOrEqualTo(4.5));
       expect(body, greaterThanOrEqualTo(4.5));
+    });
+    testWidgets('입력 안내와 상세 하단의 합성 배경 대비 $size', (tester) async {
+      final input = await _show(tester, size, InputScreen(onSubmit: (_) {}));
+      final intro = await _textContrast(tester, input, '입술의 움직임과 목소리가 같은 시점에 나타나는지 살펴봅니다.');
+      final details = await _show(tester, size, DetailScreen(result: _result(), onBack: () {}));
+      final note = await _textContrast(tester, details, '작업이 끝난 것, 분석이 된 것, 판정을 낸 것은 서로 달라요.');
+      debugPrint('안내 $size 입력 $intro 상세 $note');
+      expect(intro, greaterThanOrEqualTo(4.5));
+      expect(note, greaterThanOrEqualTo(4.5));
+    });
+    testWidgets('주 버튼 그라데이션과 키보드 포커스 선의 합성 대비 $size', (tester) async {
+      final key = await _show(tester, size, InputScreen(onSubmit: (_) {}));
+      final button = find.byType(PrimaryButton);
+      final label = find.text(InputScreen.submitLabel);
+      final text = await _textContrast(tester, key, InputScreen.submitLabel);
+      for (var i = 0; i < 12 && !Focus.of(tester.element(label)).hasPrimaryFocus; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      expect(Focus.of(tester.element(label)).hasPrimaryFocus, isTrue);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      final raster = await _raster(tester, key);
+      final rect = tester.getRect(button);
+      final line = TPalette.dark.ink;
+      var minimum = double.infinity;
+      for (var x = rect.left.ceil() + 32; x < rect.right.floor() - 32; x++) {
+        final y = rect.top.ceil() + 1;
+        if (raster.pixel(x, y) == line) {
+          for (final dy in [-5, 5]) {
+            minimum = math.min(minimum, contrastRatio(line, raster.pixel(x, y + dy)));
+          }
+        }
+      }
+      debugPrint('버튼 $size 글자 $text 포커스 $minimum');
+      expect(minimum.isFinite, isTrue);
+      expect(minimum, greaterThanOrEqualTo(3));
+      expect(text, greaterThanOrEqualTo(4.5));
     });
     testWidgets('주소 입력란 기본·포커스의 렌더링 테두리 대비 $size', (tester) async {
       final key = await _show(tester, size, InputScreen(onSubmit: (_) {}));

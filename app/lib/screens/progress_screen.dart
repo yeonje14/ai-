@@ -50,7 +50,9 @@ class ProgressScreen extends StatelessWidget {
         const SizedBox(height: TSpace.x3),
         Semantics(header: true, liveRegion: true, child: Text(headline, style: TText.display.copyWith(color: p.ink))),
         const SizedBox(height: TSpace.x2),
-        Text(body, style: TText.body.copyWith(color: p.muted)),
+        Text(job == JobStatus.processing && stageLabels[state.stage] != null
+            ? '지금 하는 일 · ${stageLabels[state.stage]}' : body,
+            style: TText.body.copyWith(color: p.muted)),
         if (stopped) ...[
           const SizedBox(height: TSpace.x3),
           InfoBox(
@@ -101,8 +103,8 @@ class StageProgress extends StatelessWidget {
 
   final JobState state;
   static const stages = [
-    ('preprocessing', '영상 확인 · Gate'),
-    ('waverep', '화질 신호'),
+    ('preprocessing', '말하는 구간 찾기'),
+    ('waverep', '화면 가운데 무늬 살펴보기'),
     ('motionphys', '움직임'),
     ('syncnet', '입과 소리'),
   ];
@@ -142,10 +144,23 @@ class StageProgress extends StatelessWidget {
       ])),
       const SizedBox(height: TSpace.x3),
       for (final (stage, label) in stages)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+        Container(
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: _status(stage) == '진행 중' ? p.paper : null,
+            borderRadius: BorderRadius.circular(TRadius.control),
+            border: Border.all(color: _status(stage) == '진행 중' ? p.accent : Colors.transparent),
+          ),
           child: Wrap(alignment: WrapAlignment.spaceBetween, spacing: TSpace.x2, children: [
-            Text(label, style: TText.bodyStrong.copyWith(color: p.ink)),
+            Wrap(spacing: TSpace.x2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Icon(switch (_status(stage)) {
+                '끝남' => Icons.check_circle, '진행 중' => Icons.play_circle_outline,
+                '건너뜀' => Icons.skip_next_outlined, '중단' => Icons.stop_circle_outlined,
+                _ => Icons.circle_outlined,
+              }, size: 20, color: p.accent),
+              Text(label, style: TText.bodyStrong.copyWith(color: p.ink)),
+            ]),
             Text(_status(stage), style: TText.body.copyWith(color: p.muted)),
           ]),
         ),

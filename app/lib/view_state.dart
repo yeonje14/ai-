@@ -74,7 +74,7 @@ const analysisStatusLabel = <AnalysisStatus, String>{
 /// 화면이 보여 주는 판정 상태. 화면 종류에서 정하므로 요약의 라벨과 어긋나지 않는다.
 String verdictText(ScreenKind kind) => switch (kind) {
       ScreenKind.suspicious || ScreenKind.low => '판정함',
-      ScreenKind.outOfScope => '해당 없음',
+      ScreenKind.outOfScope => '적용 대상 아님',
       ScreenKind.jobFailed => '없음',
       _ => '보류',
     };
@@ -192,18 +192,24 @@ String coverageCaption(Coverage? c) {
 }
 
 String measuredDuration(double seconds) =>
-    seconds > 0 && seconds < 1 ? '1초 미만' : formatDuration(seconds);
+    seconds == seconds.truncateToDouble()
+        ? formatDuration(seconds)
+        : '$seconds초';
 
 String measuredIntervals(Coverage? c) {
   if (c == null || c.segments.isEmpty) {
     return c?.analyzedDurationSec == 0 ? '없음' : '구간 기록 없음';
   }
+  return intervalList(c.segments);
+}
+
+String intervalList(List<(double, double)> segments) {
   String timestamp(double t) {
     final ms = (t * 1000).round();
     final decimal = (ms % 1000).toString().padLeft(3, '0').replaceFirst(RegExp(r'0+$'), '');
     return formatClock(ms / 1000) + (decimal.isEmpty ? '' : '.$decimal');
   }
-  return [for (final (s, e) in c.segments) '${timestamp(s)}–${timestamp(e)}'].join(' · ');
+  return [for (final (s, e) in segments) '${timestamp(s)}–${timestamp(e)}'].join(' · ');
 }
 
 // 예전 녹화에서도 창 선택 문구가 측정 완료로 읽히지 않게 한다.

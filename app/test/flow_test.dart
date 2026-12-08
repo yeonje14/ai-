@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:trinity_app/api/analysis_api.dart';
 import 'package:trinity_app/api/mock_api.dart';
 import 'package:trinity_app/api/models.dart';
@@ -26,9 +27,9 @@ Future<void> submit(WidgetTester tester, String text) async {
   // 시나리오를 고르느라 내려간 화면을 맨 위로 되돌린다
   await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 8000));
   await tester.pump();
-  await tester.ensureVisible(find.text('확인하기'));
+  await tester.ensureVisible(find.text('살펴보기'));
   await tester.pump();
-  await tester.tap(find.text('확인하기'));
+  await tester.tap(find.text('살펴보기'));
   await tester.pump();
 }
 
@@ -66,6 +67,36 @@ class FlakyApi extends FakeServerApi {
 }
 
 void main() {
+  testWidgets('탭과 Enter로 링크 붙여넣기부터 상세와 요약 복귀까지 이동한다', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return {'text': url};
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await start(tester, MockAnalysisApi());
+    Future<void> activate(String label) async {
+      final target = find.text(label);
+      for (var i = 0; i < 35; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        if (!Focus.of(tester.element(target)).hasPrimaryFocus) continue;
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        return;
+      }
+      fail('키보드로 도달하지 못함 · $label');
+    }
+    await activate('붙여넣기');
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, url);
+    await activate('살펴보기');
+    await runToEnd(tester);
+    await activate('판단 근거 살펴보기');
+    expect(find.byType(DetailScreen), findsOneWidget);
+    await activate('결과 요약으로 돌아가기');
+    expect(find.byType(ResultScreen), findsOneWidget);
+  });
+
   testWidgets('mock: 입력 → 분석 중 → 판단 보류 → 상세 → 요약 → 처음', (tester) async {
     await start(tester, MockAnalysisApi());
     expect(find.text('가상 결과 고르기', skipOffstage: false), findsOneWidget);
@@ -211,9 +242,9 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(TrinityApp(config: const AppConfig(pollInterval: tick), api: MockAnalysisApi()));
-    expect(find.text('영상 속 단서,\n차분히 확인하세요.'), findsOneWidget);
+    expect(find.text('영상 속 화면과 목소리를 함께 살펴볼까요?'), findsOneWidget);
     await tester.enterText(find.byType(TextField), url);
-    await tester.tap(find.text('확인하기'));
+    await tester.tap(find.text('살펴보기'));
     await tester.pump();
     await runToEnd(tester);
     expect(find.text('판단 보류'), findsOneWidget);

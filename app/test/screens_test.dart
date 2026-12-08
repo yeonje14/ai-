@@ -50,6 +50,34 @@ Future<void> scrollToEnd(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('적합 0초와 측정 길이 미기록인 합성 사례에서 진위 판단을 적용하지 않는다', (tester) async {
+    final json = mockResultJson(MockScenario.outOfScope, 'test-scope');
+    json['reason_code'] = 'no_mouth_movement';
+    json['coverage'] = {'video_duration_sec': 21, 'eligible_duration_sec': 0, 'analyzed_duration_sec': null};
+    json['axes'] = {for (final name in ['signal', 'physics', 'alignment'])
+      name: {'status': 'insufficient_input', 'reason_code': 'no_mouth_movement'}};
+    final res = AnalysisResult.fromJson(json);
+    await pumpScreen(tester, ResultScreen(kind: resolveScreen(res, allowVerdictLabels: false),
+      result: res, onShowDetail: noop, onRestart: noop), size: const Size(360, 640), scale: 2);
+    expect(find.text('적용 대상 아님'), findsOneWidget);
+    expect(find.textContaining('세 가지 신호를 측정하지 않았어요'), findsOneWidget);
+    expect(find.text('실제로 측정한 길이를 확인할 수 없습니다.'), findsOneWidget);
+    expect(find.textContaining('비교 기준 준비 중 → 판단 보류'), findsNothing);
+    expect(find.byKey(const ValueKey('coverage-segment')), findsNothing);
+  });
+  testWidgets('합계만 있는 화면 무늬와 실제 시각이 있는 입과 소리를 따로 표시한다', (tester) async {
+    final json = mockResultJson(MockScenario.abstained, 'test-times');
+    json['coverage'] = {'video_duration_sec': 20, 'analyzed_duration_sec': 4.125};
+    json['axes']['alignment'] = {'status': 'partial', 'segments': [
+      {'status':'completed', 'start_sec': 8.5, 'end_sec': 11.25},
+      {'status':'error', 'start_sec': 13, 'end_sec': 16},
+    ]};
+    await pumpScreen(tester, DetailScreen(result: AnalysisResult.fromJson(json), onBack: noop));
+    expect(find.textContaining('4.125초'), findsWidgets);
+    expect(find.text('입과 소리 측정 시각 · 0:08.5–0:11.25'), findsOneWidget);
+    expect(find.byKey(const ValueKey('coverage-segment')), findsOneWidget);
+  });
+
   testWidgets('한 축이 실패해도 성공한 축의 측정 영역을 요약과 상세에 표시한다', (tester) async {
     final json = mockResultJson(MockScenario.abstained, 'areas');
     json['axes'] = {
@@ -157,7 +185,7 @@ void main() {
         onShowDetail: noop, onRestart: noop,
       ));
       expect(find.text('보류', skipOffstage: false), findsOneWidget);
-      expect(find.text('해당 없음', skipOffstage: false), findsNothing);
+      expect(find.text('적용 대상 아님', skipOffstage: false), findsNothing);
     });
   }
   group('모든 화면', () {
@@ -212,7 +240,7 @@ void main() {
       expect(find.text(InputScreen.tagline), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
       expect(find.text('붙여넣기'), findsOneWidget);
-      expect(find.text('확인하기'), findsOneWidget);
+      expect(find.text('살펴보기'), findsOneWidget);
       for (final title in ['화면 가운데의 무늬', '움직임', '입과 소리']) {
         expect(find.text(title), findsOneWidget);
       }
@@ -281,7 +309,7 @@ void main() {
         ),
       );
       expect(colorOfText(tester, '분석 중'), light.muted);
-      for (final label in ['영상 확인 · Gate', '화질 신호', '움직임', '입과 소리']) {
+      for (final label in ['말하는 구간 찾기', '화면 가운데 무늬 살펴보기', '움직임', '입과 소리']) {
         expect(find.text(label, skipOffstage: false), findsOneWidget);
       }
       expect(find.text('끝남', skipOffstage: false), findsOneWidget);

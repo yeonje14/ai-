@@ -20,8 +20,9 @@ class DetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final c = result.coverage;
+    final aligned = result.axes['alignment']?.measuredSegments ?? const <(double, double)>[];
     String orNone(String? v) => (v == null || v.isEmpty) ? '값 없음' : v;
-    String sec(double? v) => v == null ? '값 없음' : formatDuration(v);
+    String sec(double? v) => v == null ? '값 없음' : measuredDuration(v);
     return TrinityScaffold(
       children: [
         Align(
@@ -39,6 +40,13 @@ class DetailScreen extends StatelessWidget {
           Text('얼굴 크기와 선명도 측정 기록이 없습니다.', style: TText.body.copyWith(color: p.muted)),
         const SectionTitle('신호별 확인 내용'),
         SignalCards(result: result, includeReasons: true),
+        if (aligned.isNotEmpty)
+          CoverageBar(
+            videoDurationSec: c?.videoDurationSec,
+            segments: aligned,
+            description: '입 움직임과 소리의 시간 차이를 측정한 구간이에요.',
+            caption: '입과 소리 측정 시각 · ${intervalList(aligned)}',
+          ),
         const InfoBox(body: syncNote),
         const SizedBox(height: TSpace.x4),
         CoverageBar(
@@ -49,12 +57,12 @@ class DetailScreen extends StatelessWidget {
         ),
         const SizedBox(height: TSpace.x3),
         KeyValue(name: '영상 전체 길이', value: sec(c?.videoDurationSec)),
-        KeyValue(name: '분석 대상 구간 길이', value: sec(c?.eligibleDurationSec)),
-        KeyValue(name: '분석한 길이', value: c?.analyzedDurationSec == null ? '길이 확인 불가' : measuredDuration(c!.analyzedDurationSec!)),
-        KeyValue(
-          name: '분석한 구간',
-          value: measuredIntervals(c),
-        ),
+        KeyValue(name: '분석 대상 구간 길이', value: c?.eligibleDurationSec == null ? '길이 확인 불가' : measuredDuration(c!.eligibleDurationSec!)),
+        KeyValue(name: '화면 무늬를 측정한 시간', value: c?.analyzedDurationSec == null ? '길이 확인 불가' : measuredDuration(c!.analyzedDurationSec!)),
+        if (c != null && c.segments.isNotEmpty)
+          _MeasuredWindows(segments: c.segments)
+        else
+          KeyValue(name: '분석한 구간', value: measuredIntervals(c)),
         const SectionTitle('서버가 보낸 상태'),
         Text('작업이 끝난 것, 분석이 된 것, 판정을 낸 것은 서로 달라요.', style: TText.secondary.copyWith(color: p.muted)),
         const SizedBox(height: TSpace.x2),
@@ -72,5 +80,43 @@ class DetailScreen extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+
+class _MeasuredWindows extends StatefulWidget {
+  const _MeasuredWindows({required this.segments});
+  final List<(double, double)> segments;
+
+  @override
+  State<_MeasuredWindows> createState() => _MeasuredWindowsState();
+}
+
+class _MeasuredWindowsState extends State<_MeasuredWindows> {
+  (double, double)? selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final window = selected;
+    return Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('화면 무늬를 측정한 구간 선택', style: TText.h3.copyWith(color: context.palette.ink)),
+      const SizedBox(height: TSpace.x2),
+      Wrap(spacing: TSpace.x2, runSpacing: TSpace.x2, children: [
+        for (final segment in widget.segments)
+          ChoiceChip(
+            label: Text(intervalList([segment])),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+            selected: segment == window,
+            onSelected: (on) => setState(() => selected = on ? segment : null),
+          ),
+      ]),
+      if (window != null && widget.segments.contains(window)) ...[
+        const SizedBox(height: TSpace.x2),
+        Semantics(liveRegion: true, child: KeyValue(
+          name: '선택한 측정 구간의 길이',
+          value: measuredDuration(((window.$2 - window.$1) * 1000).round() / 1000),
+        )),
+      ],
+    ]));
   }
 }

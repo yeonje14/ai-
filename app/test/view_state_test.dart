@@ -111,7 +111,7 @@ void main() {
     expect(metricText(0), '0.00');
     expect(coverageCaption(null), '분석한 구간이 기록되지 않았습니다.');
     expect(coverageCaption(const Coverage(videoDurationSec: 60, analyzedDurationSec: 0.3)),
-        '실제로 측정한 시간은 1초 미만입니다.');
+        '실제로 측정한 시간은 0.3초입니다.');
     expect(formatClock(272), '4:32');
     expect(formatClock(5), '0:05');
     expect(coverageCaption(const Coverage(videoDurationSec: 60, analyzedDurationSec: 20)),
@@ -130,7 +130,7 @@ void main() {
     expect(verdictText(ScreenKind.low), '판정함');
     expect(verdictText(ScreenKind.abstained), '보류');
     expect(verdictText(ScreenKind.unavailable), '보류');
-    expect(verdictText(ScreenKind.outOfScope), '해당 없음');
+    expect(verdictText(ScreenKind.outOfScope), '적용 대상 아님');
     for (final s in JobStatus.values) {
       expect(jobStatusText[s], isNotNull);
     }
