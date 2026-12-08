@@ -30,9 +30,9 @@ class InputScreen extends StatefulWidget {
   final MockScenario? mockScenario;
   final ValueChanged<MockScenario>? onMockScenarioChanged;
 
-  static const tagline = '영상 속 단서,\n차분히 확인하세요.';
+  static const tagline = '영상 속 화면과 목소리를 함께 살펴볼까요?';
   static const lead = '말하는 사람이 나오는 YouTube 영상에서 AI 생성·조작 의심 신호를 살펴봅니다.';
-  static const submitLabel = '확인하기';
+  static const submitLabel = '살펴보기';
   static const exampleLabel = '예시로 둘러보기';
   /// mock 모드의 예시 주소. 실제 영상이 아니다.
   static const exampleUrl = 'https://youtu.be/TRINITYdemo';
@@ -58,6 +58,7 @@ class _InputScreenState extends State<InputScreen> {
     final url = _controller.text.trim();
     if (url.isEmpty) {
       setState(() => _localError = 'YouTube 영상 주소를 넣어 주세요.');
+      _fieldFocus.requestFocus();
       return;
     }
     setState(() => _localError = null);
@@ -89,7 +90,7 @@ class _InputScreenState extends State<InputScreen> {
   }
 
   Widget _field(BuildContext context) => Semantics(
-    label: 'YouTube 영상 주소',
+    label: 'YouTube 링크',
     child: TextField(
       controller: _controller,
       focusNode: _fieldFocus,
@@ -153,28 +154,33 @@ class _InputScreenState extends State<InputScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final width = MediaQuery.sizeOf(context).width;
     final wide = !isAppLayout(context) && MediaQuery.textScalerOf(context).scale(18) <= 26;
     return TrinityScaffold(
       topGap: wide ? 52 : 16,
       children: [
         Semantics(header: true, child: Text(InputScreen.tagline, style: TText.display.copyWith(
-          color: p.ink, fontSize: (width * 0.06).clamp(40.0, 64.0), height: 1.15, letterSpacing: -1.5,
+          color: p.ink, fontSize: wide ? 44 : 32, height: 1.15, letterSpacing: -1.5,
         ))),
         const SizedBox(height: TSpace.x3),
         Text(InputScreen.lead, style: TText.body.copyWith(color: p.muted)),
         const SizedBox(height: TSpace.x4),
         Panel(backgroundColor: p.soft, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('YouTube 영상 주소', style: TText.label.copyWith(color: p.ink)),
+          Text('YouTube 링크', style: TText.label.copyWith(color: p.ink)),
           const SizedBox(height: TSpace.x2),
-          _field(context),
+          if (wide)
+            Row(spacing: TSpace.x3, children: [
+              Expanded(child: _field(context)),
+              SecondaryButton(label: '붙여넣기', onPressed: widget.busy ? null : _paste),
+            ])
+          else ...[
+            _field(context),
+            const SizedBox(height: TSpace.x2),
+            SecondaryButton(label: '붙여넣기', onPressed: widget.busy ? null : _paste),
+          ],
           if (_pasteHint != null) Semantics(liveRegion: true, child: Text(_pasteHint!, style: TText.secondary)),
           const SizedBox(height: TSpace.x3),
-          Wrap(spacing: TSpace.x2, runSpacing: TSpace.x2, children: [
-            SecondaryButton(label: '붙여넣기', onPressed: widget.busy ? null : _paste),
-            PrimaryButton(label: widget.busy ? '요청하는 중…' : InputScreen.submitLabel,
-              onPressed: widget.busy ? null : _submit),
-          ]),
+          PrimaryButton(label: widget.busy ? '요청하는 중…' : InputScreen.submitLabel,
+            onPressed: widget.busy ? null : _submit),
         ])),
         if (widget.onJobs != null || _mock)
           Wrap(spacing: TSpace.x3, children: [

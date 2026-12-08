@@ -99,17 +99,17 @@ class _StarfieldPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     canvas.drawRect(rect, Paint()..color = TPalette.dark.bg);
-    final center = Offset(size.width * 0.68, size.height * 0.44);
-    final glow = RadialGradient(colors: [TPalette.dark.bg2, TPalette.dark.bg]);
+    final center = Offset(size.width * 0.25, 0);
+    const glow = RadialGradient(colors: [Color(0xFF211B42), TPalette.darkBackgroundEnd]);
     canvas.drawRect(rect, Paint()..shader = glow.createShader(Rect.fromCircle(
-      center: center, radius: size.longestSide * (0.47 + reveal * 0.32),
+      center: center, radius: size.longestSide * (0.35 + reveal * 0.12),
     )));
     final random = math.Random(271);
     final count = (size.width * size.height / 4200).round();
     final paint = Paint();
     for (var i = 0; i < count; i++) {
       final position = Offset(random.nextDouble() * size.width, random.nextDouble() * size.height);
-      paint.color = Colors.white.withValues(alpha: 0.25 + random.nextDouble() * 0.35);
+      paint.color = TPalette.dark.paper.withValues(alpha: 0.25 + random.nextDouble() * 0.35);
       canvas.drawCircle(position, 0.5 + random.nextDouble(), paint);
     }
   }

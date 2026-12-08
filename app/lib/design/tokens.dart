@@ -58,23 +58,25 @@ class TPalette extends ThemeExtension<TPalette> {
   final Color low;
   final Color lowBg;
 
-  Color get bg2 => const Color(0xFF121A45);
+  static const darkBackgroundEnd = Color(0xFF0B1028);
+  Color get bg2 => darkBackgroundEnd;
   Color get accent => const Color(0xFFB9A8FF);
-  Color get primary => const Color(0xFF4B3BD6);
+  Color get primary => const Color(0xFF6044C4);
+  static const actionGradient = LinearGradient(colors: [Color(0xFF6044C4), Color(0xFF345ABB)]);
 
   static const dark = TPalette(
     brightness: Brightness.dark,
     bg: Color(0xFF070A1A),
-    paper: Color(0xFF252C54),
-    soft: Color(0xFF191F40),
-    line: Color(0x47FFFFFF),
-    controlLine: Color(0xFF8A90B8),
-    ink: Color(0xFFF4F5FF),
-    muted: Color(0xFFC3C8E6),
-    suspicious: Color(0xFFFFB59E),
+    paper: Color(0xFF101426),
+    soft: Color(0xFF191C2D),
+    line: Color(0x24FFFFFF),
+    controlLine: Color(0xFF687397),
+    ink: Color(0xFFF5F7FF),
+    muted: Color(0xFFB8C0E0),
+    suspicious: Color(0xFFFFB547),
     suspiciousBg: Color(0xFF392932),
-    warning: Color(0xFFFFD98A),
-    warningBg: Color(0xFF383044),
+    warning: Color(0xFFB8C5F2),
+    warningBg: Color(0xFF24283F),
     low: Color(0xFFE3E6F5),
     lowBg: Color(0xFF292D42),
   );
@@ -130,7 +132,7 @@ abstract final class TSpace {
 /// 모서리 반경. 기존의 0에서 바꿨다(docs/design-system.md "변경 기록").
 abstract final class TRadius {
   static const double panel = 20;
-  static const double control = 8;
+  static const double control = 16;
   static const double chip = 6;
   static const double bar = 4;
 
@@ -143,7 +145,7 @@ abstract final class TSize {
   static const double touch = 56;
 
   /// 본문 최대 너비.
-  static const double contentMax = 760;
+  static const double contentMax = 1152;
 
   /// 웹 홈의 입력창 너비.
   static const double searchMax = 680;
@@ -153,7 +155,7 @@ abstract final class TSize {
 }
 
 abstract final class TFont {
-  static const sans = 'InterTight';
+  static const sans = 'NotoSansKR';
   static const mono = 'JetBrainsMono';
   static const korean = 'NotoSansKR';
   static const fallback = <String>[korean];

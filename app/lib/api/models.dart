@@ -153,6 +153,7 @@ class AxisResult {
     this.hasSearchBoundary = false,
     this.completedSegments = 0,
     this.eligibleSegments = 0,
+    this.measuredSegments = const [],
     this.rawScore,
     this.lseC,
     this.lseD,
@@ -167,6 +168,11 @@ class AxisResult {
       hasSearchBoundary: segments.any((s) => s['reason_code'] == 'sync_search_boundary'),
       completedSegments: segments.where((s) => s['status'] == 'completed').length,
       eligibleSegments: segments.where((s) => s['reason_code'] != 'segment_too_short').length,
+      measuredSegments: [
+        for (final segment in segments.where((s) => s['status'] == 'completed'))
+          if ((_num(segment['start_sec']), _num(segment['end_sec'])) case (final double start, final double end) when start >= 0 && end > start)
+            (start, end),
+      ],
       reasonCode: _str(j['reason_code']),
       rawScore: _num(j['raw_score']),
       lseC: _num(j['lse_c']),
@@ -180,6 +186,7 @@ class AxisResult {
   final bool hasSearchBoundary;
   final int completedSegments;
   final int eligibleSegments;
+  final List<(double, double)> measuredSegments;
   final String? reasonCode;
   final double? rawScore;
   final double? lseC;

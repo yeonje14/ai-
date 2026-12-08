@@ -2,7 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trinity_app/api/models.dart';
 import 'package:trinity_app/api/replay_api.dart';
@@ -57,6 +57,15 @@ void main() {
       expect(find.text(coverageCaption(expected.coverage)), findsOneWidget);
       for (final axis in expected.axes.values) {
         expect(find.text('확인 상태 · ${axisStatusLabel(axis)}'), findsWidgets);
+      }
+      final windows = expected.coverage?.segments ?? [];
+      if (windows.isNotEmpty) {
+        final chip = find.byType(ChoiceChip).last;
+        await tester.ensureVisible(chip);
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
+        expect(find.text('선택한 측정 구간의 길이'), findsOneWidget);
       }
       await tester.pumpWidget(const SizedBox.shrink());
     }

@@ -65,7 +65,7 @@ class ResultScreen extends StatelessWidget {
           reasonText(code) ?? noReason,
         ),
       ScreenKind.outOfScope => (
-          '이 영상은\n판정하지 않아요.',
+          '이 영상에는 진위 판단을 적용하지 않아요.',
           noJudgement,
           '판정하지 않는 이유',
           [
@@ -73,7 +73,7 @@ class ResultScreen extends StatelessWidget {
             if (reasonText(code) != null) reasonText(code)!,
           ].join('\n'),
         ),
-      _ => ('판단을\n보류했어요.', noJudgement, '판단을 보류한 이유', reasonText(code) ?? noReason),
+      _ => ('이번에는 판단을 보류했어요.', noJudgement, '판단을 보류한 이유', reasonText(code) ?? noReason),
     };
     final c = result.coverage;
 
@@ -105,6 +105,11 @@ class ResultScreen extends StatelessWidget {
             'TRINITY는 분석이 허가된 영상만 다룹니다. 주소가 올바르게 접수된 것과 영상을 분석한 것은 달라요.',
             style: TText.body.copyWith(color: p.muted),
           ),
+        ],
+        if (result.coverage?.eligibleDurationSec == 0 &&
+            result.axes.length == 3 && result.axes.values.every((axis) => axis.status == AxisStatus.insufficientInput)) ...[
+          const SizedBox(height: TSpace.x3),
+          const InfoBox(body: '검사할 수 있는 구간이 0초여서 세 가지 신호를 측정하지 않았어요.'),
         ],
         if (kind == ScreenKind.outOfScope) ...[
           const SizedBox(height: TSpace.x3),
@@ -156,7 +161,10 @@ class ResultScreen extends StatelessWidget {
         const SectionTitle('신호별 확인 내용'),
         SignalCards(result: result),
         const SectionTitle('진짜 영상 범위와 비교'),
-        const InfoBox(body: '비교 기준 준비 중 → 판단 보류', tone: StatusTone.warning),
+        if (result.verdictStatus == VerdictStatus.notApplicable)
+          const InfoBox(body: '이 영상에는 진위 판단을 적용하지 않아요.')
+        else
+          const InfoBox(body: '비교 기준 준비 중 → 판단 보류', tone: StatusTone.warning),
         const SizedBox(height: TSpace.x4),
         Wrap(
           spacing: TSpace.x3,
@@ -229,7 +237,7 @@ class SignalCards extends StatelessWidget {
   static const signals = [
     ('signal', '화면 가운데의 무늬', '화면 가운데의 무늬를 살펴봤어요.', '화면 가운데의 무늬를 살펴보는 검사예요.'),
     ('physics', '화면 전체의 움직임', '화면 전체에서 점들이 어떻게 움직였는지 살펴봤어요.', '화면 전체에서 점들의 움직임을 살펴보는 검사예요.'),
-    ('alignment', '입과 소리', '입술 움직임과 소리의 시점을 살펴봤어요.', '입술 움직임과 소리의 시점을 살펴보는 검사예요.'),
+    ('alignment', '입 움직임과 소리의 시간 차이', '입술 움직임과 소리의 시점을 살펴봤어요.', '입술 움직임과 소리의 시점을 살펴보는 검사예요.'),
   ];
 
   @override

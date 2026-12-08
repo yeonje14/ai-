@@ -253,7 +253,7 @@ class TrinityScaffold extends StatelessWidget {
   }
 }
 
-class _ButtonBase extends StatelessWidget {
+class _ButtonBase extends StatefulWidget {
   const _ButtonBase({required this.label, required this.onPressed, required this.filled, this.icon});
 
   final String label;
@@ -262,8 +262,16 @@ class _ButtonBase extends StatelessWidget {
   final IconData? icon;
 
   @override
+  State<_ButtonBase> createState() => _ButtonBaseState();
+}
+
+class _ButtonBaseState extends State<_ButtonBase> {
+  bool focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final _ButtonBase(:label, :filled, :onPressed, :icon) = widget;
     final enabled = onPressed != null;
     final fg = filled && enabled ? Colors.white : (enabled ? p.ink : p.muted);
     final bg = filled ? (enabled ? p.primary : p.soft) : Colors.transparent;
@@ -274,27 +282,32 @@ class _ButtonBase extends StatelessWidget {
         color: bg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(TRadius.pill),
-          side: filled ? BorderSide.none : BorderSide(color: enabled ? p.controlLine : p.line),
+          side: focused ? BorderSide(color: p.ink, width: 3) : filled ? BorderSide.none : BorderSide(color: enabled ? p.controlLine : p.line),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onPressed,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: TSize.touch),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: TSpace.x4, vertical: TSpace.x2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Flexible(
-                    child: Text(label, textAlign: TextAlign.center, style: TText.bodyStrong.copyWith(color: fg)),
-                  ),
-                  if (icon != null) ...[
-                    const SizedBox(width: TSpace.x2),
-                    Icon(icon, size: 18, color: fg),
+        borderOnForeground: true,
+        child: Ink(
+          decoration: BoxDecoration(gradient: filled && enabled ? TPalette.actionGradient : null),
+          child: InkWell(
+            onFocusChange: (value) => setState(() => focused = value),
+            onTap: onPressed,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: TSize.touch),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: TSpace.x4, vertical: TSpace.x2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Text(label, textAlign: TextAlign.center, style: TText.bodyStrong.copyWith(color: fg)),
+                    ),
+                    if (icon != null) ...[
+                      const SizedBox(width: TSpace.x2),
+                      Icon(icon, size: 18, color: fg),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
@@ -471,8 +484,9 @@ class Panel extends StatelessWidget {
     final p = context.palette;
     return Container(
       decoration: BoxDecoration(
-        color: backgroundColor ?? const Color(0x14FFFFFF),
+        color: backgroundColor ?? p.soft,
         border: Border.all(color: p.line),
+        boxShadow: const [BoxShadow(color: Color(0x29000000), blurRadius: 32, offset: Offset(0, 12))],
         borderRadius: BorderRadius.circular(TRadius.panel),
       ),
       padding: padding,
@@ -490,6 +504,7 @@ class CoverageBar extends StatelessWidget {
     required this.segments,
     required this.caption,
     this.endLabel,
+    this.description = scope,
   });
 
   final double? videoDurationSec;
@@ -500,6 +515,7 @@ class CoverageBar extends StatelessWidget {
 
   /// 막대 오른쪽 끝의 시각(영상 길이). 모르면 null.
   final String? endLabel;
+  final String description;
 
   static const title = '어디까지 살펴봤나요?';
   static const scope = '시간 막대는 화면 가운데의 무늬를 측정한 구간을 보여줘요.';
@@ -509,10 +525,10 @@ class CoverageBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final total = videoDurationSec;
-    final known = total != null && total > 0;
+    final known = total != null && total > 0 && segments.isNotEmpty;
     return Semantics(
       container: true,
-      label: '분석 범위. ${known ? scope : ''} $caption $disclaimer',
+      label: '분석 범위. ${known ? description : ''} $caption $disclaimer',
       child: ExcludeSemantics(
         child: Panel(
           child: Column(
@@ -521,7 +537,7 @@ class CoverageBar extends StatelessWidget {
               Text(title, style: TText.h3.copyWith(color: p.ink)),
               const SizedBox(height: TSpace.x3),
               if (known) ...[
-                Text(scope, style: TText.body.copyWith(color: p.ink)),
+                Text(description, style: TText.body.copyWith(color: p.ink)),
                 const SizedBox(height: TSpace.x2),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(TRadius.bar),
@@ -537,7 +553,7 @@ class CoverageBar extends StatelessWidget {
                               width: box.maxWidth * ((end - start) / total).clamp(0.0, 1.0),
                               top: 0,
                               bottom: 0,
-                              child: ColoredBox(key: const ValueKey('coverage-segment'), color: p.ink),
+                              child: ColoredBox(key: const ValueKey('coverage-segment'), color: p.accent),
                             ),
                         ],
                       ),
@@ -696,7 +712,7 @@ class KeyValue extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(name, style: TText.small.copyWith(color: p.muted)),
-          Text(value, style: (mono ? TText.mono : TText.body).copyWith(color: p.ink)),
+          SelectionArea(child: Text(value, style: (mono ? TText.mono : TText.body).copyWith(color: p.ink))),
         ],
       ),
     );

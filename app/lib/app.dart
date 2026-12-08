@@ -8,6 +8,7 @@ import 'api/models.dart';
 import 'api/replay_api.dart';
 import 'config.dart';
 import 'design/theme.dart';
+import 'design/tokens.dart';
 import 'design/widgets.dart';
 import 'screens/detail_screen.dart';
 import 'screens/guide_screen.dart';
@@ -244,19 +245,22 @@ class _AnalysisFlowState extends State<AnalysisFlow> {
       case _Phase.input:
         if (_replay != null) {
           return TrinityScaffold(children: [
+            Semantics(header: true, child: Text('시연용 녹화 결과 보기', style: TText.display.copyWith(color: context.palette.ink))),
+            const SizedBox(height: TSpace.x2),
+            Text('앞서 실행한 검사 기록을 다시 봅니다.', style: TText.body.copyWith(color: context.palette.muted)),
             const SectionTitle('녹화 선택'),
             FutureBuilder<List<RecordingEntry>>(
               future: _recordings,
               builder: (context, snapshot) {
-                if (snapshot.hasError) return const Text('녹화 목록을 불러올 수 없습니다.');
+                if (snapshot.hasError) return const InfoBox(body: '녹화 목록을 불러올 수 없습니다.', tone: StatusTone.warning);
                 if (!snapshot.hasData) return const Text('녹화 목록을 불러오는 중입니다.');
-                if (snapshot.data!.isEmpty) return const Text('아직 등록된 녹화가 없습니다.');
+                if (snapshot.data!.isEmpty) return const InfoBox(body: '아직 등록된 녹화가 없습니다.');
                 return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   for (final item in snapshot.data!)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
-                      child: PrimaryButton(label: item.label,
-                          onPressed: _busy ? null : () => _submit(item.filename)),
+                      child: Panel(child: PrimaryButton(label: item.label, icon: Icons.play_arrow_rounded,
+                          onPressed: _busy ? null : () => _submit(item.filename))),
                     ),
                   if (_inputError != null) Text(_inputError!),
                 ]);
