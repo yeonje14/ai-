@@ -237,7 +237,7 @@ class SignalCards extends StatelessWidget {
     final p = context.palette;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       for (final (key, title, measured, purpose) in signals) ...[
-        Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Panel(backgroundColor: p.soft, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Semantics(header: true, child: Text(title, style: TText.h3.copyWith(color: p.ink))),
           Text(result.axes[key]?.status == AxisStatus.completed ? measured : purpose, style: TText.body.copyWith(color: p.muted)),
           const SizedBox(height: TSpace.x2),
