@@ -164,7 +164,7 @@ class _InputScreenState extends State<InputScreen> {
         const SizedBox(height: TSpace.x3),
         Text(InputScreen.lead, style: TText.body.copyWith(color: p.muted)),
         const SizedBox(height: TSpace.x4),
-        Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Panel(backgroundColor: p.soft, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('YouTube 영상 주소', style: TText.label.copyWith(color: p.ink)),
           const SizedBox(height: TSpace.x2),
           _field(context),

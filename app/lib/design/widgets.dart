@@ -460,17 +460,18 @@ class StageRow extends StatelessWidget {
 
 /// 흰 카드.
 class Panel extends StatelessWidget {
-  const Panel({super.key, required this.child, this.padding = const EdgeInsets.all(TSpace.x4)});
+  const Panel({super.key, required this.child, this.backgroundColor, this.padding = const EdgeInsets.all(TSpace.x4)});
 
   final Widget child;
   final EdgeInsets padding;
+  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0x14FFFFFF),
+        color: backgroundColor ?? const Color(0x14FFFFFF),
         border: Border.all(color: p.line),
         borderRadius: BorderRadius.circular(TRadius.panel),
       ),
