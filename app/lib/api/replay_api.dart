@@ -22,7 +22,7 @@ class _Recording {
     final frames = <_Frame>[];
     for (final item in data['status_sequence'] as List) {
       final seconds = item['after_sec'] as num;
-      if (!seconds.isFinite || seconds < 0) {
+      if (!seconds.isFinite || seconds < 0 || (frames.isEmpty && seconds != 0)) {
         throw const FormatException('녹화 시각 오류');
       }
       final at = Duration(
@@ -40,7 +40,7 @@ class _Recording {
       data['result'] as Map<String, dynamic>,
     );
     if (frames.isEmpty ||
-        frames.last.state.isActive ||
+        frames.last.state.jobStatus != JobStatus.finished ||
         frames.last.state.jobStatus != result.jobStatus ||
         result.analysisId != 'recorded-1') {
       throw const FormatException('녹화 결과 오류');

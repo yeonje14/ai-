@@ -30,7 +30,7 @@ NUM = r"[0-9]{1,7}(?:\.[0-9]{1,6})?"
 SPAN = rf"{NUM}~{NUM}초"
 QUALITY = rf"(?:; 얼굴 높이 중앙값 {NUM}px, 짧은 변 대비 {NUM}, 선명도 중앙값 {NUM}, 영상 짧은 변 {NUM}px, 품질 표본 {NUM}프레임)?"
 MESSAGES = {
-    "ANALYSIS_WINDOW": rf"전체 {NUM}분 {NUM}초 중 {SPAN}를 분석했습니다\.",
+    "ANALYSIS_WINDOW": rf"전체 {NUM}분 {NUM}초 중 {SPAN}를 (?:검사 대상으로 골랐습니다|분석했습니다)\.",
     "GATE_MEDIA": rf"Gate 입력: {NUM}×{NUM}px, {NUM}fps, {NUM}초\.",
     "GATE_ELIGIBLE_SEGMENT": rf"Gate 적합 구간: {SPAN}{QUALITY}\.",
     "GATE_EXCLUDED_SEGMENT": rf"Gate 제외 구간: {SPAN}{QUALITY}\.",
@@ -129,10 +129,12 @@ def validate(data):
     previous = 0
     seq = data["status_sequence"]
     require(isinstance(seq, list) and seq and seq[0]["after_sec"] == 0)
-    for row in seq:
+    for index, row in enumerate(seq):
         require(set(row) == {"after_sec", "body"} and previous <= number(row["after_sec"]))
         previous = row["after_sec"]
         require(public_status(row["body"]) == row["body"])
+        if index < len(seq) - 1:
+            require(row["body"]["job_status"] in ("queued", "processing"))
     require(seq[-1]["body"]["job_status"] == "finished")
     require(public_result(data["result"]) == data["result"])
 
@@ -152,9 +154,9 @@ def check_directory(directory):
     return index
 
 
-def capture(name, port):
-    check_directory(DIRECTORY)
-    output = DIRECTORY / (name + ".json")
+def capture(name, port, directory):
+    check_directory(directory)
+    output = directory / (name + ".json")
     require(not output.exists())
     require(sys.stdin.isatty())
     token = getpass("로컬 서버 계정 키: ")
@@ -189,12 +191,12 @@ def capture(name, port):
     commit = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=ROOT, text=True).strip()
     data = recording(name, sequence, result, commit)
     validate(data)
-    index = check_directory(DIRECTORY)
+    index = check_directory(directory)
     with output.open("x") as file:
         json.dump(data, file, ensure_ascii=False, indent=2, allow_nan=False)
-    temp = DIRECTORY / ".index.tmp"
+    temp = directory / ".index.tmp"
     temp.write_text(json.dumps([*index, output.name]) + "\n")
-    temp.replace(DIRECTORY / "index.json")
+    temp.replace(directory / "index.json")
 
 
 if __name__ == "__main__":
@@ -203,11 +205,12 @@ if __name__ == "__main__":
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--record", choices=LABELS)
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--directory", type=Path, default=DIRECTORY, help="검사·녹화할 목록 디렉터리")
     args = parser.parse_args()
     try:
         if args.check:
-            check_directory(DIRECTORY)
+            check_directory(args.directory)
         else:
-            capture(args.record, args.port)
+            capture(args.record, args.port, args.directory)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError):
         parser.exit(1, "녹화 자료 또는 서버 응답을 확인하세요.\n")

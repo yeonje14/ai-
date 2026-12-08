@@ -140,8 +140,8 @@ class ResultScreen extends StatelessWidget {
             ],
           ),
         const SectionTitle('분석한 구간'),
-        for (final e in result.explanations.where(isWindowEvidence))
-          Padding(padding: const EdgeInsets.only(bottom: TSpace.x2), child: Text(e.message, style: TText.body.copyWith(color: p.ink))),
+        for (final e in result.explanations.where((e) => e.templateId == 'ANALYSIS_WINDOW'))
+          Padding(padding: const EdgeInsets.only(bottom: TSpace.x2), child: Text(windowEvidenceText(e), style: TText.body.copyWith(color: p.ink))),
         if (c?.videoDurationSec != null)
           CoverageBar(
             videoDurationSec: c!.videoDurationSec,
@@ -150,7 +150,9 @@ class ResultScreen extends StatelessWidget {
             endLabel: formatClock(c.videoDurationSec!),
           )
         else
-          Text('분석한 구간이 기록되지 않았습니다.', style: TText.body.copyWith(color: p.muted)),
+          Text(coverageCaption(c), style: TText.body.copyWith(color: p.muted)),
+        if (c != null && c.segments.isNotEmpty)
+          KeyValue(name: '실제로 측정한 구간', value: measuredIntervals(c)),
         const SectionTitle('신호별 확인 내용'),
         SignalCards(result: result),
         const SectionTitle('진짜 영상 범위와 비교'),
@@ -225,19 +227,19 @@ class SignalCards extends StatelessWidget {
   final bool includeReasons;
 
   static const signals = [
-    ('signal', '얼굴의 화질 신호', 'WaveRep · 얼굴 영상에 남은 화질과 질감의 특징을 확인합니다.'),
-    ('physics', '얼굴의 움직임', 'MotionPhys · 얼굴에서 추적한 점들이 어떻게 움직이는지 살펴봅니다.'),
-    ('alignment', '입과 소리', 'SyncNet · 입술 움직임과 소리의 시점이 맞는지 살펴봅니다.'),
+    ('signal', '화면 가운데의 무늬', '화면 가운데의 무늬를 살펴봤어요.', '화면 가운데의 무늬를 살펴보는 검사예요.'),
+    ('physics', '화면 전체의 움직임', '화면 전체에서 점들이 어떻게 움직였는지 살펴봤어요.', '화면 전체에서 점들의 움직임을 살펴보는 검사예요.'),
+    ('alignment', '입과 소리', '입술 움직임과 소리의 시점을 살펴봤어요.', '입술 움직임과 소리의 시점을 살펴보는 검사예요.'),
   ];
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (final (key, title, description) in signals) ...[
+      for (final (key, title, measured, purpose) in signals) ...[
         Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Semantics(header: true, child: Text(title, style: TText.h3.copyWith(color: p.ink))),
-          Text(description, style: TText.body.copyWith(color: p.muted)),
+          Text(result.axes[key]?.status == AxisStatus.completed ? measured : purpose, style: TText.body.copyWith(color: p.muted)),
           const SizedBox(height: TSpace.x2),
           Text('확인 상태 · ${axisStatusLabel(result.axes[key])}',
             style: TText.bodyStrong.copyWith(color: p.ink)),

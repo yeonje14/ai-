@@ -501,6 +501,7 @@ class CoverageBar extends StatelessWidget {
   final String? endLabel;
 
   static const title = '어디까지 살펴봤나요?';
+  static const scope = '시간 막대는 화면 가운데의 무늬를 측정한 구간을 보여줘요.';
   static const disclaimer = '분석한 양이며, 정확도나 신뢰도가 아닙니다.';
 
   @override
@@ -510,7 +511,7 @@ class CoverageBar extends StatelessWidget {
     final known = total != null && total > 0;
     return Semantics(
       container: true,
-      label: '분석 범위. $caption $disclaimer',
+      label: '분석 범위. ${known ? scope : ''} $caption $disclaimer',
       child: ExcludeSemantics(
         child: Panel(
           child: Column(
@@ -519,6 +520,8 @@ class CoverageBar extends StatelessWidget {
               Text(title, style: TText.h3.copyWith(color: p.ink)),
               const SizedBox(height: TSpace.x3),
               if (known) ...[
+                Text(scope, style: TText.body.copyWith(color: p.ink)),
+                const SizedBox(height: TSpace.x2),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(TRadius.bar),
                   child: Container(

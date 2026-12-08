@@ -34,7 +34,7 @@ class DetailScreen extends StatelessWidget {
         Text(serverRawNotice, style: TText.body.copyWith(color: p.muted)),
         const SectionTitle('구간별 영상 품질'),
         for (final e in result.explanations.where(isWindowEvidence))
-          Padding(padding: const EdgeInsets.only(bottom: TSpace.x2), child: Text(e.message, style: TText.body.copyWith(color: p.ink))),
+          Padding(padding: const EdgeInsets.only(bottom: TSpace.x2), child: Text(windowEvidenceText(e), style: TText.body.copyWith(color: p.ink))),
         if (!result.explanations.any((e) => e.templateId == 'GATE_ELIGIBLE_SEGMENT' || e.templateId == 'GATE_EXCLUDED_SEGMENT'))
           Text('얼굴 크기와 선명도 측정 기록이 없습니다.', style: TText.body.copyWith(color: p.muted)),
         const SectionTitle('신호별 확인 내용'),
@@ -50,12 +50,10 @@ class DetailScreen extends StatelessWidget {
         const SizedBox(height: TSpace.x3),
         KeyValue(name: '영상 전체 길이', value: sec(c?.videoDurationSec)),
         KeyValue(name: '분석 대상 구간 길이', value: sec(c?.eligibleDurationSec)),
-        KeyValue(name: '분석한 길이', value: sec(c?.analyzedDurationSec)),
+        KeyValue(name: '분석한 길이', value: c?.analyzedDurationSec == null ? '길이 확인 불가' : measuredDuration(c!.analyzedDurationSec!)),
         KeyValue(
           name: '분석한 구간',
-          value: (c == null || c.segments.isEmpty)
-              ? '없음'
-              : [for (final (s, e) in c.segments) '${formatClock(s)}–${formatClock(e)}'].join(' · '),
+          value: measuredIntervals(c),
         ),
         const SectionTitle('서버가 보낸 상태'),
         Text('작업이 끝난 것, 분석이 된 것, 판정을 낸 것은 서로 달라요.', style: TText.secondary.copyWith(color: p.muted)),

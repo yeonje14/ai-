@@ -35,3 +35,24 @@ def test_public_recording_filters_private_fields_and_rejects_unexpected_content(
         demo.validate(modified)
     with pytest.raises(ValueError):
         demo.public_result(dict(result, gate_bypassed=True))
+
+
+def test_replay_sequence_contract_is_shared_with_flutter():
+    import json
+
+    cases = json.loads((demo.ROOT / "app/test/fixtures/replay_sequences.json").read_text())
+    for case in cases:
+        jobs = case["jobs"]
+        seq = [{"after_sec": i + case.get("first_sec", 0),
+                "body": {"job_status": job, "stage": "waverep" if job == "processing" else None,
+                         "completed_stages": []}} for i, job in enumerate(jobs)]
+        result = dict(analysis_id="recorded-1", youtube_video_id="recorded", job_status=jobs[-1],
+                      analysis_status="partial", verdict_status="abstained", verdict_label=None,
+                      reason_code=None, abstention_reason="insufficient_evidence", coverage=None,
+                      axes={}, explanations=[], media_provenance="registered_authorized_source", gate_bypassed=False)
+        data = demo.recording("a", seq, result, "abcdef0")
+        if case["valid"]:
+            demo.validate(data)
+        else:
+            with pytest.raises(ValueError):
+                demo.validate(data)

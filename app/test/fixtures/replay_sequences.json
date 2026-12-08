@@ -1,0 +1,12 @@
+[
+  {"jobs":["queued","processing","processing","finished"],"valid":true},
+  {"jobs":["finished"],"valid":true},
+  {"jobs":["processing","failed"],"valid":false},
+  {"jobs":["queued","cancelled"],"valid":false},
+  {"jobs":["finished","processing","finished"],"valid":false},
+  {"jobs":["failed","processing","finished"],"valid":false},
+  {"jobs":["cancelled","processing","finished"],"valid":false},
+  {"jobs":["finished","finished"],"valid":false},
+  {"jobs":["queued","processing"],"valid":false},
+  {"jobs":["processing","finished"],"first_sec":1,"valid":false}
+]

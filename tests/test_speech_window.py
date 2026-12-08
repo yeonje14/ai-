@@ -32,7 +32,7 @@ def test_result_uses_original_timeline_and_only_counts_analyzed_signal():
     messages = [entry['message'] for entry in result['explanations']]
     assert 'Gate 적합 구간: 62~72초.' in messages
     assert 'Gate 제외 구간: 115~120초.' in messages
-    assert any('전체 3분 20초 중 60~120초를 분석했습니다' in message for message in messages)
+    assert any('전체 3분 20초 중 60~120초를 검사 대상으로 골랐습니다' in message for message in messages)
 
 
 @pytest.mark.skipif(not shutil.which('ffmpeg') or not shutil.which('ffprobe'), reason='FFmpeg 필요')

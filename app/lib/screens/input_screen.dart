@@ -112,7 +112,7 @@ class _InputScreenState extends State<InputScreen> {
 
   Widget _lenses(BuildContext context, bool wide) {
     final items = [
-      ('얼굴 화질 신호', '얼굴 영상의 각 프레임에서 생성·조작과 관련된 특징을 살펴봅니다.'),
+      ('화면 가운데의 무늬', '영상 가운데에 보이는 무늬와 질감을 살펴봅니다.'),
       ('움직임', '화면에서 여러 점을 추적해 움직임의 변화를 살펴봅니다.'),
       ('입과 소리', '입술의 움직임과 목소리가 같은 시점에 나타나는지 살펴봅니다.'),
     ];

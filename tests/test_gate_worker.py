@@ -127,3 +127,23 @@ def test_unexpected_gate_exception_is_isolated(queue, registry, settings, monkey
     assert job.job_status == "finished"
     assert job.result["reason_code"] == "gate_error"
     assert "private media" not in str(job.result)
+
+
+def test_selected_window_on_gate_timeout_is_not_reported_as_measured(queue, registry, settings, monkeypatch):
+    from scripts.record_demo import public_result, validate, recording
+    from server.ingest.speech_window import Window
+
+    monkeypatch.setattr(worker.speech_window, "prepare_window",
+                        lambda path, *args, **kwargs: (path, Window(200, 70, 130)))
+    fake_gate(monkeypatch, GateResult(None, "gate_timeout"))
+    _, job = run_job(queue, registry, settings)
+    r = job.result
+    assert r["reason_code"] == "gate_timeout"
+    assert r["coverage"]["analyzed_duration_sec"] is None
+    assert r["coverage"]["analyzed_segments"] == []
+    window, = [e for e in r["explanations"] if e["template_id"] == "ANALYSIS_WINDOW"]
+    assert window["message"] == "전체 3분 20초 중 70~130초를 검사 대상으로 골랐습니다."
+    body = public_result(r)
+    assert window in body["explanations"]
+    validate(recording("a", [{"after_sec": 0, "body": {
+        "job_status": "finished", "stage": None, "completed_stages": []}}], body, "123abcd"))

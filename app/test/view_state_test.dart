@@ -110,11 +110,14 @@ void main() {
     expect(metricText(null), '값 없음');
     expect(metricText(0), '0.00');
     expect(coverageCaption(null), '분석한 구간이 기록되지 않았습니다.');
+    expect(coverageCaption(const Coverage(videoDurationSec: 60, analyzedDurationSec: 0.3)),
+        '실제로 측정한 시간은 1초 미만입니다.');
     expect(formatClock(272), '4:32');
     expect(formatClock(5), '0:05');
     expect(coverageCaption(const Coverage(videoDurationSec: 60, analyzedDurationSec: 20)),
         '영상 1분 0초 가운데 20초를 분석했습니다.');
-    expect(reasonText('no_valid_fusion_model'), isNotNull);
+    expect(reasonText('no_valid_fusion_model'), '여러 검사 결과를 모아 영상이 진짜인지 판단할 기준이 아직 없어요.');
+    expect(reasonText('gate_timeout'), '정해진 시간 안에 말하는 구간을 찾는 검사를 마치지 못했어요.');
     expect(reasonText('made_up_code'), isNull);
     expect(reasonText('mouth_unmeasurable'), '얼굴이 작거나 가려져서 입 움직임을 잴 수 없었습니다. 그래서 판단을 보류합니다.');
     for (final kind in ApiErrorKind.values) {
